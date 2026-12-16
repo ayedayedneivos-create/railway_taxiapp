@@ -1,0 +1,108 @@
+{% extends "backoffice/base.html" %}
+{% load backoffice_extras %}
+
+{% block content %}
+<div class="card">
+    <div class="card-head">
+        <div class="card-title-row">
+            <span class="card-ico">{% include "backoffice/partials/icon.html" with name="inbox" size="sm" %}</span>
+            <div>
+                <div class="card-title">Dossiers de chauffeurs</div>
+                <div class="card-sub">Ceux qui attendent une décision sont en haut de la liste.</div>
+            </div>
+        </div>
+        <a href="/backoffice/documents/" class="btn btn-outline btn-sm">
+            <span>Vérifier les documents</span>
+            {% include "backoffice/partials/icon.html" with name="arrow-right" size="xs" %}
+        </a>
+    </div>
+
+    <div class="table-wrap">
+        <table class="table">
+            <caption class="sr-only">File des dossiers chauffeurs à valider</caption>
+            <thead>
+                <tr>
+                    <th scope="col">Chauffeur</th>
+                    <th scope="col">Téléphone</th>
+                    <th scope="col">Situation du dossier</th>
+                    <th scope="col">Documents approuvés</th>
+                    <th scope="col"><span class="sr-only">Action</span></th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for d in pending_dossiers %}
+                <tr>
+                    <td>
+                        <strong>{{ d.name }}</strong>
+                        <div class="sub">{% if d.taxi %}Taxi {{ d.taxi }}{% else %}Véhicule non renseigné{% endif %}</div>
+                    </td>
+                    <td class="tabular">{{ d.phone|default:"—" }}</td>
+                    <td>
+                        {% with status=d.application_status|default:d.application %}
+                        <span class="badge badge-{{ status|tone }}">{{ status|fr }}</span>
+                        {% endwith %}
+                    </td>
+                    <td>
+                        <div class="k-progress-wrap">
+                            <div class="k-progress-meta tabular"><strong>{{ d.approved_count }}</strong><span class="muted">sur {{ d.total_count }}</span></div>
+                            {% if d.total_count %}
+                            <div class="k-progress-track" aria-hidden="true">
+                                <div class="k-progress-fill k-progress-fill--success" style="width: {% widthratio d.approved_count d.total_count 100 %}%;"></div>
+                            </div>
+                            {% endif %}
+                        </div>
+                    </td>
+                    <td style="text-align: right;">
+                        <a href="/backoffice/drivers/{{ d.driver_id }}/" class="btn btn-primary btn-sm btn-pill">
+                            <span>Examiner</span>
+                            {% include "backoffice/partials/icon.html" with name="arrow-right" size="xs" %}
+                        </a>
+                    </td>
+                </tr>
+                {% empty %}
+                <tr>
+                    <td colspan="5" class="empty">
+                        <span class="empty-ico">{% include "backoffice/partials/icon.html" with name="check-circle" size="lg" %}</span>
+                        <span class="empty-title">Tous les dossiers sont traités.</span>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% if total_pages > 1 %}
+    <div class="row" style="justify-content: space-between; align-items: center; margin-top: 14px;">
+        <span class="small muted tabular">Page {{ page }} / {{ total_pages }} ({{ total_pending }} dossier(s))</span>
+        <div class="row" style="gap: 8px;">
+            {% if has_prev %}<a href="?page={{ prev_page }}" class="btn btn-outline btn-sm">Précédent</a>{% endif %}
+            {% if has_next %}<a href="?page={{ next_page }}" class="btn btn-outline btn-sm">Suivant</a>{% endif %}
+        </div>
+    </div>
+    {% endif %}
+</div>
+
+<div class="card">
+    <div class="card-head">
+        <div class="card-title-row">
+            <span class="card-ico">{% include "backoffice/partials/icon.html" with name="scroll-text" size="sm" %}</span>
+            <div>
+                <div class="card-title">Décisions récentes</div>
+                <div class="card-sub">Ce qui a été décidé sur les dossiers et les documents, avec le motif.</div>
+            </div>
+        </div>
+    </div>
+    <div class="list">
+        {% for a in recent_audit %}
+        <div class="list-item">
+            <div>
+                <strong style="font-size: 13px;">{{ a.action }}</strong>
+                {% if a.reason %}<div class="small text-danger">Motif : {{ a.reason }}</div>{% endif %}
+            </div>
+            <span class="small muted tabular" style="text-align: right;">{{ a.time }}<br>par {{ a.user }}</span>
+        </div>
+        {% empty %}
+        <div class="empty" style="padding: 16px 0 !important;">Aucune décision enregistrée pour le moment.</div>
+        {% endfor %}
+    </div>
+</div>
+{% endblock %}

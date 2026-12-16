@@ -1,0 +1,77 @@
+{% extends "backoffice/base.html" %}
+{% load static backoffice_extras %}
+
+{% block content %}
+<div class="card">
+    <div class="card-head">
+        <div class="card-title-row">
+            <img class="k-role-avatar" src="{% static 'backoffice/img/passenger_illustration.png' %}" width="512" height="512" alt="Passagers">
+            <div>
+                <div class="card-title">Liste des passagers</div>
+                <div class="card-sub">{{ total_passengers|default:passengers|length }} passager(s).</div>
+            </div>
+        </div>
+    </div>
+
+    <div class="table-wrap">
+        <table class="table">
+            <caption class="sr-only">Liste des passagers</caption>
+            <thead>
+                <tr>
+                    <th scope="col">Passager</th>
+                    <th scope="col">Contact</th>
+                    <th scope="col">Compte</th>
+                    <th scope="col">Courses</th>
+                    <th scope="col">Signalements</th>
+                    <th scope="col">Action</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for p in passengers %}
+                <tr>
+                    <td><a href="/backoffice/passengers/{{ p.id }}/" style="text-decoration: none;"><strong>{{ p.name }}</strong></a></td>
+                    <td>
+                        <span class="tabular">{{ p.phone }}</span>
+                        {% if p.email %}<div class="sub">{{ p.email }} · {% if p.provider == 'google' %}Google{% else %}Téléphone{% endif %}</div>{% endif %}
+                    </td>
+                    <td><span class="badge badge-{{ p.status|tone }}">{{ p.status|fr }}</span></td>
+                    <td class="tabular"><strong>{{ p.rides_count }}</strong></td>
+                    <td>
+                        {% if p.reports_count > 0 %}<span class="badge badge-warning">{{ p.reports_count }}</span>{% else %}<span class="muted">0</span>{% endif %}
+                    </td>
+                    <td>
+                        <form method="POST" action="/backoffice/passengers/{{ p.id }}/action/" class="k-stack-sm">
+                            {% csrf_token %}
+                            {% if p.status == 'ACTIF' or p.status == 'ACTIVE' %}
+                            <input type="hidden" name="action" value="suspend">
+                            <input type="text" name="reason" aria-label="Motif de suspension pour {{ p.name }}" placeholder="Motif (obligatoire)" required style="width: 170px; padding: 6px 10px; font-size: 12px;">
+                            <button type="submit" class="btn btn-outline btn-sm" onclick="return confirm('Suspendre ce passager ?');">Suspendre</button>
+                            {% else %}
+                            <input type="hidden" name="action" value="reactivate">
+                            <button type="submit" class="btn btn-success btn-sm btn-pill">Réactiver</button>
+                            {% endif %}
+                        </form>
+                    </td>
+                </tr>
+                {% empty %}
+                <tr>
+                    <td colspan="6" class="empty">
+                        <span class="empty-ico">{% include "backoffice/partials/icon.html" with name="user" size="lg" %}</span>
+                        <span class="empty-title">Aucun passager inscrit pour le moment.</span>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% if total_pages > 1 %}
+    <div class="row" style="justify-content: space-between; align-items: center; margin-top: 14px;">
+        <span class="small muted tabular">Page {{ page }} / {{ total_pages }} ({{ total_passengers }} passager(s))</span>
+        <div class="row" style="gap: 8px;">
+            {% if has_prev %}<a href="?page={{ prev_page }}" class="btn btn-outline btn-sm">Précédent</a>{% endif %}
+            {% if has_next %}<a href="?page={{ next_page }}" class="btn btn-outline btn-sm">Suivant</a>{% endif %}
+        </div>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}

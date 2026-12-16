@@ -1,0 +1,13 @@
+{% load static %}
+<div class="k-lockup {% if variant %}k-lockup--{{ variant }}{% endif %}">
+    <img class="k-lockup-symbol" src="{% static 'backoffice/img/koursa_symbol.png' %}" width="640" height="320" alt="Logo Koursa">
+    <span class="k-lockup-word">Koursa</span>
+    <span class="k-lockup-tagline">
+        <span class="k-lockup-dash" aria-hidden="true"></span>
+        <span class="k-lockup-sub">Taxi Tunisie</span>
+        <span class="k-lockup-dash" aria-hidden="true"></span>
+    </span>
+    {% if role_label %}
+    <span class="k-lockup-role">{{ role_label }}</span>
+    {% endif %}
+</div>

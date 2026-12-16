@@ -1,0 +1,80 @@
+{% extends "backoffice/base.html" %}
+{% load backoffice_extras %}
+
+{% block content %}
+<div class="card">
+    <div class="card-head">
+        <div class="card-title-row">
+            <span class="card-ico">{% include "backoffice/partials/icon.html" with name="message-square" size="sm" %}</span>
+            <div>
+                <div class="card-title">Réclamations des utilisateurs</div>
+                <div class="card-sub">{{ tickets|length }} réclamation(s) affichée(s).</div>
+            </div>
+        </div>
+    </div>
+
+    <form method="GET" class="filters">
+        <label class="sr-only" for="ticketsQuery">Rechercher une réclamation par numéro, nom ou sujet</label>
+        <input id="ticketsQuery" type="text" name="q" value="{{ query }}" placeholder="Rechercher par numéro, nom ou sujet…">
+        <label class="sr-only" for="ticketsStatus">Filtrer les réclamations par situation</label>
+        <select id="ticketsStatus" name="status">
+            <option value="Tous" {% if selected_status == "Tous" %}selected{% endif %}>Toutes les réclamations</option>
+            <option value="Ouverte" {% if selected_status == "Ouverte" %}selected{% endif %}>Ouvertes (à traiter)</option>
+            <option value="En cours" {% if selected_status == "En cours" %}selected{% endif %}>En cours</option>
+            <option value="Résolue" {% if selected_status == "Résolue" %}selected{% endif %}>Résolues</option>
+            <option value="Clôturée" {% if selected_status == "Clôturée" %}selected{% endif %}>Clôturées</option>
+        </select>
+        <button type="submit" class="btn btn-secondary">
+            {% include "backoffice/partials/icon.html" with name="filter" size="xs" %}
+            <span>Filtrer</span>
+        </button>
+        <a href="/backoffice/tickets/" class="btn btn-outline">Réinitialiser</a>
+    </form>
+
+    <div class="table-wrap">
+        <table class="table">
+            <caption class="sr-only">Liste des réclamations utilisateurs</caption>
+            <thead>
+                <tr>
+                    <th scope="col">Réclamation</th>
+                    <th scope="col">Envoyée par</th>
+                    <th scope="col">Urgence</th>
+                    <th scope="col">Situation</th>
+                    <th scope="col">Responsable</th>
+                    <th scope="col"><span class="sr-only">Action</span></th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for t in tickets %}
+                <tr>
+                    <td>
+                        <strong>{{ t.category }}</strong>
+                        <div class="sub tabular">N° {{ t.id }}{% if t.ride %} · Course {{ t.ride }}{% endif %}</div>
+                    </td>
+                    <td>
+                        {{ t.author }}
+                        <span class="badge badge-neutral" style="font-size: 11px; margin-left: 4px;">{{ t.role }}</span>
+                    </td>
+                    <td><span class="badge badge-{{ t.priority|tone }}">{{ t.priority }}</span></td>
+                    <td><span class="badge badge-{{ t.status|tone }}">{{ t.status }}</span></td>
+                    <td>{{ t.owner|default:"Non attribué" }}</td>
+                    <td style="text-align: right;">
+                        <a href="/backoffice/tickets/{{ t.id }}/" class="btn btn-primary btn-sm btn-pill">
+                            <span>Traiter</span>
+                            {% include "backoffice/partials/icon.html" with name="arrow-right" size="xs" %}
+                        </a>
+                    </td>
+                </tr>
+                {% empty %}
+                <tr>
+                    <td colspan="6" class="empty">
+                        <span class="empty-ico">{% include "backoffice/partials/icon.html" with name="message-square" size="lg" %}</span>
+                        <span class="empty-title">Aucune réclamation pour ces critères.</span>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}

@@ -1,0 +1,218 @@
+{% extends "backoffice/base.html" %}
+{% load static backoffice_extras %}
+
+{% block content %}
+<a href="/backoffice/queue/" class="back-link">
+    {% include "backoffice/partials/icon.html" with name="arrow-left" size="xs" %}
+    <span>Retour aux dossiers</span>
+</a>
+
+{% if flash %}
+<div class="alert alert-{{ flash_tone|default:'success' }}" role="alert">
+    {% if flash_tone == "danger" %}
+    {% include "backoffice/partials/icon.html" with name="alert-triangle" size="sm" %}
+    {% else %}
+    {% include "backoffice/partials/icon.html" with name="check-circle" size="sm" %}
+    {% endif %}
+    <span>{{ flash }}</span>
+</div>
+{% endif %}
+
+<div class="card">
+    <div class="spread">
+        <div class="row" style="gap: 16px; flex-wrap: nowrap;">
+            {% if d.picture_url %}
+            <img src="{{ d.picture_url }}" alt="" referrerpolicy="no-referrer" class="k-role-avatar k-role-avatar--lg">
+            {% else %}
+            <img src="{% static 'backoffice/img/driver_illustration.png' %}" width="512" height="512" alt="Chauffeur" class="k-role-avatar k-role-avatar--lg">
+            {% endif %}
+            <div>
+                <h2 style="font-size: 20px; font-weight: 800;">{{ d.name }}</h2>
+                <div class="muted small" style="margin-top: 4px;">
+                    {% if d.email %}{{ d.email }}{% endif %}{% if d.email and d.phone %} · {% endif %}{% if d.phone %}{{ d.phone }}{% endif %}
+                    · Inscrit avec {% if d.auth_provider == "google" %}Google{% else %}son téléphone{% endif %}
+                </div>
+            </div>
+        </div>
+        <div style="text-align: right; min-width: 190px;">
+            {% with status=d.status|default:d.status_legacy %}
+            <span class="badge badge-{{ status|tone }}" style="font-size: 13px; padding: 5px 14px;">{{ status|fr }}</span>
+            {% endwith %}
+            <div class="small muted tabular" style="margin-top: 8px;">{{ d.approved_count }} document(s) approuvé(s) sur {{ d.total_count }}</div>
+            {% if d.total_count %}
+            <div class="k-progress-track" style="margin-top: 6px;" aria-hidden="true">
+                <div class="k-progress-fill k-progress-fill--success" style="width: {% widthratio d.approved_count d.total_count 100 %}%;"></div>
+            </div>
+            {% endif %}
+        </div>
+    </div>
+</div>
+
+<div class="grid-2">
+    <div class="card">
+        <div class="card-head">
+            <div class="card-title-row">
+                <span class="card-ico">{% include "backoffice/partials/icon.html" with name="user" size="sm" %}</span>
+                <div class="card-title">Informations personnelles</div>
+            </div>
+        </div>
+        <div class="table-wrap">
+            <table class="table kv">
+                <caption class="sr-only">Informations personnelles du chauffeur</caption>
+                <tbody>
+                    <tr><td>Prénom</td><td><strong>{{ d.personal.first_name|default:"—" }}</strong></td></tr>
+                    <tr><td>Nom</td><td><strong>{{ d.personal.last_name|default:"—" }}</strong></td></tr>
+                    <tr><td>Téléphone</td><td class="tabular">{{ d.personal.phone|default:"—" }}</td></tr>
+                    <tr><td>E-mail</td><td>{{ d.email|default:"—" }}</td></tr>
+                    <tr><td>Adresse</td><td>{{ d.personal.address|default:"—" }}</td></tr>
+                    <tr><td>Date de naissance</td><td class="tabular">{{ d.personal.birth_date|default:"—" }}</td></tr>
+                    <tr><td>Numéro de carte d'identité</td><td class="tabular">{{ d.personal.id_number|default:"—" }}</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+    <div class="card">
+        <div class="card-head">
+            <div class="card-title-row">
+                <span class="card-ico" style="background: var(--k-warning-bg); color: var(--k-warning-fg); border-color: var(--k-warning-bd);">{% include "backoffice/partials/icon.html" with name="car-taxi-front" size="sm" %}</span>
+                <div class="card-title">Véhicule</div>
+            </div>
+        </div>
+        <div class="table-wrap">
+            <table class="table kv">
+                <caption class="sr-only">Informations du véhicule</caption>
+                <tbody>
+                    <tr><td>Marque</td><td><strong>{{ d.vehicle.brand|default:"—" }}</strong></td></tr>
+                    <tr><td>Modèle</td><td>{{ d.vehicle.model|default:"—" }}</td></tr>
+                    <tr><td>Année</td><td class="tabular">{{ d.vehicle.year|default:"—" }}</td></tr>
+                    <tr><td>Couleur</td><td>{{ d.vehicle.color|default:"—" }}</td></tr>
+                    <tr><td>Plaque d'immatriculation</td><td><strong>{{ d.vehicle.plate|default:"—" }}</strong></td></tr>
+                    <tr><td>Type de véhicule</td><td>{{ d.vehicle.vehicle_type|default:"—" }}</td></tr>
+                    <tr><td>Nombre de places</td><td class="tabular">{{ d.vehicle.seats|default:"—" }}</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-head">
+        <div class="card-title-row">
+            <span class="card-ico">{% include "backoffice/partials/icon.html" with name="file-check" size="sm" %}</span>
+            <div>
+                <div class="card-title">Documents fournis</div>
+                <div class="card-sub">Les documents marqués d'une étoile rouge (*) sont obligatoires.</div>
+            </div>
+        </div>
+    </div>
+    <div class="table-wrap">
+        <table class="table">
+            <caption class="sr-only">Documents fournis par le chauffeur</caption>
+            <thead><tr><th scope="col">Document</th><th scope="col">Situation</th><th scope="col">Valable jusqu'au</th><th scope="col">Fichier</th><th scope="col">Motif du refus</th></tr></thead>
+            <tbody>
+                {% for p in d.docs %}
+                <tr>
+                    <td><strong>{{ p.name }}</strong>{% if p.required %} <span class="text-danger">*</span>{% endif %}<div class="sub">Version {{ p.version }}</div></td>
+                    <td><span class="badge badge-{{ p.status|tone }}">{{ p.status|fr }}</span></td>
+                    <td class="tabular">{{ p.expires|default:"—" }}{% if p.expired %} <span class="badge badge-danger">Expirée</span>{% endif %}</td>
+                    <td>
+                        {% if p.has_file %}
+                        <div class="row">
+                            <a href="/backoffice/documents/?driver_id={{ d.driver_id }}&doc_id={{ p.id }}" class="btn btn-primary btn-sm btn-pill">Voir et examiner</a>
+                            <a href="/backoffice/drivers/{{ d.driver_id }}/documents/{{ p.id }}/file/?download=1" class="btn btn-outline btn-sm">Télécharger</a>
+                        </div>
+                        <div class="sub tabular">{{ p.size_kb }} Ko</div>
+                        {% else %}
+                        <span class="muted small">Pas encore envoyé</span>
+                        {% endif %}
+                    </td>
+                    <td class="small text-danger">{{ p.reason }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+{% if d.reviewed_by %}
+<div class="alert alert-info">
+    {% include "backoffice/partials/icon.html" with name="info" size="sm" %}
+    <div>
+        <strong>Dernière décision :</strong> {{ d.status|fr }} par <strong>{{ d.reviewed_by }}</strong> le {{ d.reviewed_at|date:"d/m/Y à H:i" }}.
+        {% if d.reason %}<div style="margin-top: 4px;">Motif : {{ d.reason }}</div>{% endif %}
+    </div>
+</div>
+{% endif %}
+
+{% if d.is_real_account and can_decide %}
+<div class="card">
+    <div class="card-head">
+        <div class="card-title-row">
+            <span class="card-ico" style="background: var(--k-success-bg); color: var(--k-success-fg); border-color: var(--k-success-bd);">{% include "backoffice/partials/icon.html" with name="user-check" size="sm" %}</span>
+            <div>
+                <div class="card-title">Votre décision</div>
+                <div class="card-sub">
+                    {% if d.status == "PENDING_REVIEW" %}Le chauffeur attend votre réponse. Il sera prévenu dans l'application, quelle que soit votre décision.
+                    {% elif d.status == "DRAFT" %}Le chauffeur n'a pas encore envoyé son dossier : vous ne pouvez pas décider pour l'instant.
+                    {% else %}Situation actuelle : {{ d.status|fr }}.{% endif %}
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="grid-2" style="gap: 18px;">
+        <div class="k-card-subpanel">
+            <h3 style="font-size: 14px; margin-bottom: 4px;">Valider le dossier</h3>
+            <p class="small muted" style="margin-bottom: 14px;">Le chauffeur pourra recevoir des courses. Tous ses documents doivent d'abord être approuvés.</p>
+            <form method="POST" action="/backoffice/drivers/{{ d.driver_id }}/action/">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="approve">
+                <button type="submit" class="btn btn-success btn-block btn-pill" {% if d.status == "DRAFT" or d.approved_count != d.total_count %}disabled{% endif %}>
+                    {% include "backoffice/partials/icon.html" with name="check" size="sm" %}
+                    <span>Valider le dossier</span>
+                </button>
+            </form>
+            {% if d.approved_count != d.total_count %}
+            <p class="small text-danger" style="margin-top: 10px;">Seuls {{ d.approved_count }} document(s) sur {{ d.total_count }} sont approuvés : le dossier ne peut pas encore être validé. Ouvrez chaque document (« Voir et examiner ») pour l'approuver, ou demandez des compléments.</p>
+            {% endif %}
+        </div>
+
+        <div class="k-card-subpanel">
+            <h3 style="font-size: 14px; margin-bottom: 4px;">Demander des compléments</h3>
+            <p class="small muted" style="margin-bottom: 12px;">Il manque des informations ou des photos : le chauffeur pourra compléter et renvoyer.</p>
+            <form method="POST" action="/backoffice/drivers/{{ d.driver_id }}/action/">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="more_info">
+                <label class="sr-only" for="moreInfoReason">Précisions demandées au chauffeur</label>
+                <textarea id="moreInfoReason" name="reason" required rows="2" placeholder="Que doit-il ajouter ? (obligatoire)" style="margin-bottom: 10px;"></textarea>
+                <button type="submit" class="btn btn-secondary btn-block btn-pill">Envoyer la demande</button>
+            </form>
+        </div>
+
+        <div class="k-card-subpanel" style="grid-column: 1 / -1;">
+            <h3 style="font-size: 14px; margin-bottom: 4px;">Refuser le dossier</h3>
+            <p class="small muted" style="margin-bottom: 12px;">Le motif est montré au chauffeur, qui pourra corriger son dossier puis le renvoyer.</p>
+            <form method="POST" action="/backoffice/drivers/{{ d.driver_id }}/action/" class="k-stack-sm" style="align-items: flex-start;">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="reject">
+                <label class="sr-only" for="rejectReason">Motif du refus du dossier</label>
+                <textarea id="rejectReason" name="reason" required rows="2" placeholder="Motif du refus (obligatoire)"></textarea>
+                <button type="submit" class="btn btn-danger btn-pill">Refuser avec ce motif</button>
+            </form>
+        </div>
+    </div>
+</div>
+{% endif %}
+
+<div class="card">
+    <div class="card-head">
+        <div class="card-title-row">
+            <span class="card-ico">{% include "backoffice/partials/icon.html" with name="clock" size="sm" %}</span>
+            <div class="card-title">Historique du dossier</div>
+        </div>
+    </div>
+    <ul class="timeline">
+        {% for h in d.history %}<li>{{ h }}</li>{% empty %}<li>Aucun événement pour le moment.</li>{% endfor %}
+    </ul>
+</div>
+{% endblock %}

@@ -1,0 +1,142 @@
+{% extends "backoffice/base.html" %}
+{% load backoffice_extras %}
+
+{% block content %}
+<div class="grid-2">
+    <div class="card">
+        <div class="card-head">
+            <div class="card-title-row">
+                <span class="card-ico">{% include "backoffice/partials/icon.html" with name="palette" size="sm" %}</span>
+                <div class="card-title">Apparence</div>
+            </div>
+        </div>
+        <p class="muted" style="margin-bottom: 16px;">Choisissez l'affichage le plus confortable pour vos yeux. Votre choix est mémorisé sur cet ordinateur.</p>
+        <div class="row">
+            <button type="button" data-theme-opt="light" aria-pressed="false" onclick="setAdminTheme('light')" class="btn btn-outline k-theme-choice">
+                {% include "backoffice/partials/icon.html" with name="sun" size="sm" %}
+                <span>Mode clair (Koursa)</span>
+            </button>
+            <button type="button" data-theme-opt="dark" aria-pressed="false" onclick="setAdminTheme('dark')" class="btn btn-outline k-theme-choice">
+                {% include "backoffice/partials/icon.html" with name="moon" size="sm" %}
+                <span>Mode sombre (Bleu nuit)</span>
+            </button>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-head">
+            <div class="card-title-row">
+                <span class="card-ico" style="background: var(--k-success-bg); color: var(--k-success-fg); border-color: var(--k-success-bd);">{% include "backoffice/partials/icon.html" with name="shield-check" size="sm" %}</span>
+                <div class="card-title">Sécurité et service</div>
+            </div>
+        </div>
+        <div class="table-wrap">
+            <table class="table kv">
+                <caption class="sr-only">Paramètres de sécurité et du service</caption>
+                <tbody>
+                    <tr><td>Votre profil</td><td><strong>{{ current_profile|profile_fr }}</strong></td></tr>
+                    <tr>
+                        <td>Double authentification</td>
+                        <td>
+                            {% if two_factor_enabled %}<span class="badge badge-success">Activée</span>
+                            {% else %}<span class="badge badge-danger">Double authentification : désactivée</span>{% endif %}
+                        </td>
+                    </tr>
+                    <tr><td>Zone</td><td>{{ zone_name }}</td></tr>
+                    <tr><td>Horaires du service</td><td>{{ service_hours }}</td></tr>
+                    <tr><td>Prix des courses</td><td>Prix proposé, réglé en espèces au chauffeur</td></tr>
+                </tbody>
+            </table>
+        </div>
+        {% if not two_factor_enabled %}
+        <div class="alert alert-warning" style="margin-top: 14px; margin-bottom: 0;">
+            {% include "backoffice/partials/icon.html" with name="alert-triangle" size="sm" %}
+            <span>Le code de sécurité est désactivé : à réactiver avant toute mise en ligne.</span>
+        </div>
+        {% endif %}
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-head">
+        <div class="card-title-row">
+            <span class="card-ico">{% include "backoffice/partials/icon.html" with name="shield" size="sm" %}</span>
+            <div>
+                <div class="card-title">Qui a le droit de faire quoi ?</div>
+                <div class="card-sub">Chaque profil d'administrateur ne peut faire que ce qui est coché.</div>
+            </div>
+        </div>
+    </div>
+    <div class="table-wrap">
+        <table class="table">
+            <caption class="sr-only">Matrice des droits par profil administrateur</caption>
+            <thead>
+                <tr><th scope="col">Action</th><th scope="col">Accès complet</th><th scope="col">Support</th><th scope="col">Exploitation</th></tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <td>Examiner les documents et valider les chauffeurs</td>
+                    <td><strong class="text-success">✓ Oui</strong></td>
+                    <td class="muted">— Non</td>
+                    <td class="muted">— Non</td>
+                </tr>
+                <tr>
+                    <td>Suspendre ou réactiver un chauffeur ou un passager</td>
+                    <td><strong class="text-success">✓ Oui</strong></td>
+                    <td class="muted">— Non</td>
+                    <td class="muted">— Non</td>
+                </tr>
+                <tr>
+                    <td>Traiter les réclamations et écrire des notes internes</td>
+                    <td><strong class="text-success">✓ Oui</strong></td>
+                    <td><strong class="text-success">✓ Oui</strong></td>
+                    <td class="muted">— Non</td>
+                </tr>
+                <tr>
+                    <td>Suivre les incidents et l'état du service</td>
+                    <td><strong class="text-success">✓ Oui</strong></td>
+                    <td class="muted">— Non</td>
+                    <td><strong class="text-success">✓ Oui</strong></td>
+                </tr>
+                <tr>
+                    <td>Voir les pièces d'identité et les documents des chauffeurs</td>
+                    <td><strong class="text-success">✓ Oui</strong></td>
+                    <td class="muted">— Non</td>
+                    <td class="muted">— Non</td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-head">
+        <div class="card-title-row">
+            <span class="card-ico">{% include "backoffice/partials/icon.html" with name="scroll-text" size="sm" %}</span>
+            <div>
+                <div class="card-title">Journal des actions</div>
+                <div class="card-sub">Qui a fait quoi, et quand. Les 50 dernières actions.</div>
+            </div>
+        </div>
+    </div>
+    <div class="table-wrap">
+        <table class="table">
+            <caption class="sr-only">Journal des 50 dernières actions administratives</caption>
+            <thead><tr><th scope="col">Date</th><th scope="col">Action</th><th scope="col">Concerne</th><th scope="col">Détail ou motif</th><th scope="col">Par</th></tr></thead>
+            <tbody>
+                {% for a in audit_events %}
+                <tr>
+                    <td class="small muted tabular" style="white-space: nowrap;">{{ a.time }}</td>
+                    <td><strong>{{ a.action }}</strong></td>
+                    <td><code>{{ a.target }}</code></td>
+                    <td>{{ a.reason|default:"—" }}</td>
+                    <td><span class="badge badge-neutral">{{ a.user }}</span></td>
+                </tr>
+                {% empty %}
+                <tr><td colspan="5" class="empty">Aucune action enregistrée pour le moment.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}

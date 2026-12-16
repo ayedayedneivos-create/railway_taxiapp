@@ -1,0 +1,123 @@
+{% extends "backoffice/base.html" %}
+{% load static %}
+
+{% block auth %}
+<div class="auth-wrap">
+    <div class="auth-shell">
+        <div class="auth-visual">
+            <img class="auth-visual-bg" src="{% static 'backoffice/img/welcome_hero_taxi.webp' %}" alt="Taxi Koursa à Monastir">
+            <div class="auth-visual-scrim" aria-hidden="true"></div>
+
+            <div class="auth-visual-top">
+                {% include "backoffice/partials/brand_lockup.html" with variant="hero" %}
+                <h2 class="auth-visual-headline">Bienvenue sur <span>Koursa</span></h2>
+                <p class="auth-visual-sub">Pilotage de la flotte &amp; des courses · Monastir</p>
+                <div style="margin-top: 14px;">
+                    <div class="auth-trust-pill">
+                        {% include "backoffice/partials/icon.html" with name="shield-check" size="sm" %}
+                        <span>Plateforme officielle · Service 24/7</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="auth-mobile-wave">
+            <img class="auth-mobile-wave-img" src="{% static 'backoffice/img/auth_header_wave.png' %}" alt="" aria-hidden="true">
+            <div class="auth-mobile-wave-content">
+                {% include "backoffice/partials/brand_lockup.html" with variant="mobile" %}
+            </div>
+        </div>
+
+        <div class="auth-panel">
+            <img class="auth-skyline-bg" src="{% static 'backoffice/img/otp_bottom_skyline.webp' %}" alt="" aria-hidden="true">
+
+            <div class="auth-form-wrap">
+                {% if step == "2" %}
+                <img class="auth-2fa-shield" src="{% static 'backoffice/img/security_verification.png' %}" width="640" height="480" alt="Vérification de sécurité">
+                <div class="auth-head" style="text-align: center;">
+                    <h1>Vérification de sécurité</h1>
+                    <p>Saisissez le code à 6 chiffres de votre application d'authentification pour <strong>{{ email }}</strong>.</p>
+                </div>
+
+                {% if error %}
+                <div class="alert alert-danger" role="alert" aria-live="assertive">
+                    {% include "backoffice/partials/icon.html" with name="alert-triangle" size="sm" %}
+                    <span>{{ error }}</span>
+                </div>
+                {% endif %}
+
+                <form method="POST" class="k-auth-form">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="verify-2fa">
+                    <input type="hidden" name="email" value="{{ email }}">
+                    <div class="field" style="margin-bottom: 22px;">
+                        <label class="lbl" for="otp">Code de vérification (6 chiffres)</label>
+                        <input id="otp" type="text" name="otp" maxlength="6" inputmode="numeric" autocomplete="one-time-code" placeholder="••••••" autofocus required class="k-otp-input">
+                    </div>
+                    <button type="submit" class="btn btn-primary btn-pill btn-block btn-lg">
+                        <span class="btn-spinner" aria-hidden="true"></span>
+                        <span class="btn-label">Vérifier et entrer</span>
+                        {% include "backoffice/partials/icon.html" with name="arrow-right" size="sm" %}
+                    </button>
+                    <div style="text-align: center; margin-top: 18px;">
+                        <a href="/backoffice/login/" class="back-link" style="margin-bottom: 0;">
+                            {% include "backoffice/partials/icon.html" with name="arrow-left" size="xs" %}
+                            <span>Utiliser un autre compte</span>
+                        </a>
+                    </div>
+                </form>
+                {% else %}
+                <div class="auth-head">
+                    <div class="auth-head-pill">
+                        {% include "backoffice/partials/icon.html" with name="shield-check" size="xs" %}
+                        <span>Accès administrateur</span>
+                    </div>
+                    <h1>Espace d'administration</h1>
+                    <p>Koursa · Taxi Tunisie · Accès réservé à l'équipe</p>
+                </div>
+
+                {% if error %}
+                <div class="alert alert-danger" role="alert" aria-live="assertive">
+                    {% include "backoffice/partials/icon.html" with name="alert-triangle" size="sm" %}
+                    <span>{{ error }}</span>
+                </div>
+                {% endif %}
+
+                <form method="POST" class="k-auth-form">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="login">
+                    <div class="field">
+                        <label class="lbl" for="email">Adresse e-mail</label>
+                        <div class="k-input-wrap">
+                            <span class="k-input-ico">{% include "backoffice/partials/icon.html" with name="mail" size="sm" %}</span>
+                            <input id="email" type="email" name="email" value="{{ email }}" autocomplete="username" placeholder="nom@koursa.tn" required autofocus>
+                        </div>
+                    </div>
+                    <div class="field" style="margin-bottom: 24px;">
+                        <label class="lbl" for="password">Mot de passe</label>
+                        <div class="k-input-wrap has-toggle">
+                            <span class="k-input-ico">{% include "backoffice/partials/icon.html" with name="lock" size="sm" %}</span>
+                            <input id="password" type="password" name="password" autocomplete="current-password" placeholder="Votre mot de passe" required>
+                            <button type="button" class="k-eye-btn" data-target="password" onclick="togglePasswordVisibility(this)" aria-label="Afficher ou masquer le mot de passe" aria-pressed="false">
+                                <span class="k-eye-open">{% include "backoffice/partials/icon.html" with name="eye" size="sm" %}</span>
+                                <span class="k-eye-off" style="display: none;">{% include "backoffice/partials/icon.html" with name="eye-off" size="sm" %}</span>
+                            </button>
+                        </div>
+                    </div>
+                    <button type="submit" class="btn btn-primary btn-pill btn-block btn-lg">
+                        <span class="btn-spinner" aria-hidden="true"></span>
+                        <span class="btn-label">{% if two_factor %}Continuer{% else %}Se connecter{% endif %}</span>
+                        {% include "backoffice/partials/icon.html" with name="arrow-right" size="sm" %}
+                    </button>
+                </form>
+
+                <div class="auth-foot-note">
+                    {% include "backoffice/partials/icon.html" with name="shield-check" size="sm" %}
+                    <span>Vos informations sont protégées avec Koursa</span>
+                </div>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

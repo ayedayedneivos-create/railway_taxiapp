@@ -1,0 +1,270 @@
+{% extends "backoffice/base.html" %}
+{% load static backoffice_extras %}
+
+{% block content %}
+<div class="k-hero-banner">
+    <div class="k-hero-left">
+        <div class="k-hero-symbol-badge">
+            <img src="{% static 'backoffice/img/koursa_symbol.png' %}" width="640" height="320" alt="Koursa">
+        </div>
+        <div>
+            <div class="k-hero-title">Pilotage <span>Koursa</span> · Monastir</div>
+            <div class="k-hero-sub">Vue d'ensemble en temps réel des dossiers, des courses et de la disponibilité du service.</div>
+        </div>
+    </div>
+    <div class="k-hero-actions">
+        <a href="/backoffice/rides/" class="btn btn-secondary btn-pill" style="border-color: rgba(255,255,255,0.22);">
+            {% include "backoffice/partials/icon.html" with name="map" size="sm" %}
+            <span>Suivi des courses</span>
+        </a>
+    </div>
+</div>
+
+<div class="section-title">À faire maintenant</div>
+<div class="todo-grid">
+    <a href="/backoffice/queue/" class="todo {% if pending_validation %}is-warning{% endif %}">
+        <div class="todo-top">
+            <span class="t-label">Dossiers de chauffeurs à valider</span>
+            <span class="todo-ico">{% include "backoffice/partials/icon.html" with name="inbox" size="sm" %}</span>
+        </div>
+        <span class="t-value">{{ pending_validation }}</span>
+        <span class="t-go">
+            {% if pending_validation %}<span>Examiner maintenant</span>{% include "backoffice/partials/icon.html" with name="arrow-right" size="xs" %}
+            {% else %}{% include "backoffice/partials/icon.html" with name="check" size="xs" %}<span>Rien en attente</span>{% endif %}
+        </span>
+    </a>
+    <a href="/backoffice/alerts/" class="todo {% if admin_unread_alerts %}is-warning{% endif %}">
+        <div class="todo-top">
+            <span class="t-label">Alertes non lues</span>
+            <span class="todo-ico">{% include "backoffice/partials/icon.html" with name="bell" size="sm" %}</span>
+        </div>
+        <span class="t-value">{{ admin_unread_alerts|default:0 }}</span>
+        <span class="t-go">
+            {% if admin_unread_alerts %}<span>Voir les alertes</span>{% include "backoffice/partials/icon.html" with name="arrow-right" size="xs" %}
+            {% else %}{% include "backoffice/partials/icon.html" with name="check" size="xs" %}<span>Tout est lu</span>{% endif %}
+        </span>
+    </a>
+    <a href="/backoffice/tickets/" class="todo {% if open_tickets %}is-danger{% endif %}">
+        <div class="todo-top">
+            <span class="t-label">Réclamations ouvertes</span>
+            <span class="todo-ico">{% include "backoffice/partials/icon.html" with name="message-square" size="sm" %}</span>
+        </div>
+        <span class="t-value">{{ open_tickets }}</span>
+        <span class="t-go">
+            {% if open_tickets %}<span>Répondre</span>{% include "backoffice/partials/icon.html" with name="arrow-right" size="xs" %}
+            {% else %}{% include "backoffice/partials/icon.html" with name="check" size="xs" %}<span>Aucune réclamation</span>{% endif %}
+        </span>
+    </a>
+    <a href="/backoffice/supervision/" class="todo {% if active_incidents %}is-danger{% endif %}">
+        <div class="todo-top">
+            <span class="t-label">Incidents techniques en cours</span>
+            <span class="todo-ico">{% include "backoffice/partials/icon.html" with name="activity" size="sm" %}</span>
+        </div>
+        <span class="t-value">{{ active_incidents }}</span>
+        <span class="t-go">
+            {% if active_incidents %}<span>Suivre</span>{% include "backoffice/partials/icon.html" with name="arrow-right" size="xs" %}
+            {% else %}{% include "backoffice/partials/icon.html" with name="check" size="xs" %}<span>Tout fonctionne</span>{% endif %}
+        </span>
+    </a>
+</div>
+
+<details class="k-mobile-stats-collapse" id="dashboardStatsCollapse" open>
+    <summary class="section-title k-collapse-summary">
+        <span>Le service en chiffres</span>
+        <span class="k-collapse-hint">Replier / afficher</span>
+    </summary>
+    <div class="stats">
+        <div class="stat">
+            <div class="stat-top">
+                <div class="s-label">Chauffeurs inscrits</div>
+                <img class="k-role-avatar" src="{% static 'backoffice/img/driver_illustration.png' %}" width="512" height="512" alt="Chauffeurs">
+            </div>
+            <div class="s-value">{{ drivers_count }}</div>
+            <div class="s-note">{{ eligible_drivers }} chauffeurs approuvés</div>
+            {% if drivers_count %}
+            <div class="k-progress-track" style="margin-top: 4px;" aria-hidden="true">
+                <div class="k-progress-fill k-progress-fill--gold" style="width: {% widthratio eligible_drivers drivers_count 100 %}%;"></div>
+            </div>
+            {% endif %}
+        </div>
+        <div class="stat">
+            <div class="stat-top">
+                <div class="s-label">Courses en cours</div>
+                <span class="stat-ico">{% include "backoffice/partials/icon.html" with name="map" size="sm" %}</span>
+            </div>
+            <div class="s-value">{{ active_rides_count }}</div>
+            <div class="s-note">Suivi en temps réel</div>
+        </div>
+        <div class="stat">
+            <div class="stat-top">
+                <div class="s-label">Courses terminées</div>
+                <span class="stat-ico" style="color: var(--k-success-fg); background: var(--k-success-bg); border-color: var(--k-success-bd);">{% include "backoffice/partials/icon.html" with name="check-circle" size="sm" %}</span>
+            </div>
+            <div class="s-value text-success">{{ completed_rides_count }}</div>
+            <div class="s-note">Montant total : <strong class="tabular">{{ total_amount_tnd }}</strong></div>
+        </div>
+        <div class="stat">
+            <div class="stat-top">
+                <div class="s-label">Documents expirés</div>
+                <span class="stat-ico" style="{% if expired_docs %}color: var(--k-danger-fg); background: var(--k-danger-bg); border-color: var(--k-danger-bd);{% endif %}">{% include "backoffice/partials/icon.html" with name="file-check" size="sm" %}</span>
+            </div>
+            <div class="s-value {% if expired_docs %}text-danger{% endif %}">{{ expired_docs }}</div>
+            <div class="s-note">{% if expired_docs %}À faire renouveler par les chauffeurs{% else %}Aucun document expiré{% endif %}</div>
+        </div>
+    </div>
+</details>
+
+<div class="grid-main">
+    <div class="stack">
+        <div class="card">
+            <div class="card-head">
+                <div class="card-title-row">
+                    <span class="card-ico">{% include "backoffice/partials/icon.html" with name="map" size="sm" %}</span>
+                    <div>
+                        <div class="card-title">Dernières courses</div>
+                        <div class="card-sub">Les plus récentes d'abord.</div>
+                    </div>
+                </div>
+                <a href="/backoffice/rides/" class="btn btn-outline btn-sm">
+                    <span>Toutes les courses</span>
+                    {% include "backoffice/partials/icon.html" with name="arrow-right" size="xs" %}
+                </a>
+            </div>
+            <div class="table-wrap">
+                <table class="table">
+                    <caption class="sr-only">Dernières courses</caption>
+                    <thead><tr><th scope="col">Statut</th><th scope="col">Trajet</th><th scope="col">Montant</th></tr></thead>
+                    <tbody>
+                        {% for r in recent_rides %}
+                        <tr>
+                            <td><span class="badge badge-{{ r.status|tone }}">{{ r.status|fr }}</span></td>
+                            <td>
+                                <div class="k-route-line">
+                                    <span class="k-route-dot" aria-hidden="true"></span>
+                                    <span>{{ r.origin.label|default:"—" }}</span>
+                                    <span class="muted">→</span>
+                                    <span>{{ r.destination.label|default:"—" }}</span>
+                                </div>
+                            </td>
+                            <td class="tabular"><strong>{{ r.amount_tnd|default:"—" }}</strong></td>
+                        </tr>
+                        {% empty %}
+                        <tr>
+                            <td colspan="3" class="empty">
+                                <span class="empty-ico">{% include "backoffice/partials/icon.html" with name="car-taxi-front" size="lg" %}</span>
+                                <span class="empty-title">Aucune course pour le moment</span>
+                                <span class="small muted">Les nouvelles demandes apparaîtront ici dès leur enregistrement.</span>
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="card-head">
+                <div class="card-title-row">
+                    <span class="card-ico" style="background: var(--k-warning-bg); color: var(--k-warning-fg); border-color: var(--k-warning-bd);">{% include "backoffice/partials/icon.html" with name="activity" size="sm" %}</span>
+                    <div>
+                        <div class="card-title">Répartition visuelle</div>
+                        <div class="card-sub">Indicateurs proportionnels calculés à partir des données actuelles.</div>
+                    </div>
+                </div>
+            </div>
+            <div class="stack" style="gap: 16px;">
+                <div class="k-progress-wrap">
+                    <div class="k-progress-meta">
+                        <span style="font-weight: 700;">Chauffeurs prêts à circuler</span>
+                        <span class="muted tabular"><strong>{{ eligible_drivers }}</strong> sur {{ drivers_count }} ({% if drivers_count %}{% widthratio eligible_drivers drivers_count 100 %}%{% else %}0%{% endif %})</span>
+                    </div>
+                    <div class="k-progress-track" style="height: 11px;">
+                        <div class="k-progress-fill k-progress-fill--gold" style="width: {% if drivers_count %}{% widthratio eligible_drivers drivers_count 100 %}%{% else %}0%{% endif %};"></div>
+                    </div>
+                </div>
+
+                <div class="k-progress-wrap">
+                    <div class="k-progress-meta">
+                        <span style="font-weight: 700;">Ratio des courses récentes</span>
+                        <span class="muted tabular">
+                            <span class="text-success" style="font-weight: 700;">{{ completed_rides_count }} terminée(s)</span>
+                            ·
+                            <span style="font-weight: 700; color: var(--k-info-fg);">{{ active_rides_count }} en cours</span>
+                        </span>
+                    </div>
+                    <div class="k-progress-track" style="height: 12px; display: flex; gap: 2px;">
+                        {% if completed_rides_count or active_rides_count %}
+                        {% if completed_rides_count %}<div style="flex: {{ completed_rides_count }}; background: var(--k-success-solid); height: 100%;"></div>{% endif %}
+                        {% if active_rides_count %}<div style="flex: {{ active_rides_count }}; background: var(--k-yellow); height: 100%;"></div>{% endif %}
+                        {% endif %}
+                    </div>
+                </div>
+
+                <div class="row" style="gap: 8px; padding-top: 2px;">
+                    <span class="badge badge-warning tabular">{{ pending_validation }} dossier(s) en attente</span>
+                    <span class="badge badge-danger tabular">{{ open_tickets }} réclamation(s) ouverte(s)</span>
+                    <span class="badge badge-info tabular">{{ active_incidents }} incident(s) actif(s)</span>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="stack">
+        <div class="card">
+            <div class="card-head">
+                <div class="card-title-row">
+                    <span class="card-ico" style="background: var(--k-warning-bg); color: var(--k-warning-fg); border-color: var(--k-warning-bd);">{% include "backoffice/partials/icon.html" with name="bell" size="sm" %}</span>
+                    <div class="card-title">Alertes récentes</div>
+                </div>
+                <a href="/backoffice/alerts/" class="btn btn-outline btn-sm">
+                    <span>Voir tout</span>
+                    {% include "backoffice/partials/icon.html" with name="arrow-right" size="xs" %}
+                </a>
+            </div>
+            <div class="list">
+                {% for a in priority_alerts %}
+                <div class="list-item {% if not a.read %}unread{% endif %}">
+                    <div class="row" style="flex-wrap: nowrap;">
+                        <span class="dot {% if a.kind == 'incident' %}danger{% elif not a.read %}new{% endif %}" aria-hidden="true"></span>
+                        <div>
+                            <div style="font-weight: 700; font-size: 13px;">{{ a.text }}</div>
+                            <div class="small muted">{{ a.kind|kind_fr }}</div>
+                        </div>
+                    </div>
+                </div>
+                {% empty %}
+                <div class="empty" style="padding: 18px 0 !important;">
+                    <span class="empty-ico">{% include "backoffice/partials/icon.html" with name="check-circle" size="lg" %}</span>
+                    <span class="empty-title">Aucune alerte</span>
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="card-head">
+                <div class="card-title-row">
+                    <span class="card-ico">{% include "backoffice/partials/icon.html" with name="activity" size="sm" %}</span>
+                    <div class="card-title">État de l'application</div>
+                </div>
+                <a href="/backoffice/supervision/" class="btn btn-outline btn-sm">
+                    <span>Détails</span>
+                    {% include "backoffice/partials/icon.html" with name="arrow-right" size="xs" %}
+                </a>
+            </div>
+            <div class="list">
+                {% for s in services_health %}
+                <div class="list-item">
+                    <div>
+                        <strong style="font-size: 13px;">{{ s.service }}</strong>
+                        <div class="small muted">{{ s.active_incidents }} incident(s) en cours</div>
+                    </div>
+                    <span class="badge badge-{{ s.status|tone }}">{{ s.status }}</span>
+                </div>
+                {% endfor %}
+            </div>
+            <p class="small muted" style="margin-top: 12px;">« Inconnu » = aucun contrôle reçu pour le moment (ce n'est pas un signe que tout va bien).</p>
+        </div>
+    </div>
+</div>
+{% endblock %}

@@ -1,0 +1,70 @@
+# ==============================================================================
+# Koursa / Railway App — .gitignore
+# ==============================================================================
+
+# Secrets & environnement local
+.env
+**/.env
+*.env
+**/*.env
+.env.*
+**/.env.*
+!.env.example
+!**/.env.example
+
+*firebase*adminsdk*.json
+*service-account*.json
+*service_account*.json
+*.pem
+*.key
+*.p12
+*.jks
+*.keystore
+
+# Python / Django
+__pycache__/
+**/__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+.eggs/
+.venv/
+**/.venv/
+venv/
+ENV/
+env/
+
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+*.sqlite3
+*.sqlite3-journal
+
+backend/private_media/
+backend/staticfiles/
+backend/media/
+
+# Logs & fichiers temporaires
+*.log
+*.bak
+*.orig
+*.tmp
+*.temp
+*.swp
+*.swo
+*~
+
+# OS & IDE
+.DS_Store
+Thumbs.db
+Desktop.ini
+desktop.ini
+.idea/
+*.iml
+.vscode/
+.vs/
+*.code-workspace

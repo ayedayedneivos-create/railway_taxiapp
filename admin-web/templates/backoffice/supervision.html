@@ -1,0 +1,116 @@
+{% extends "backoffice/base.html" %}
+{% load backoffice_extras %}
+
+{% block content %}
+<div class="section-title">Les 4 parties de l'application</div>
+<div class="stats">
+    {% for s in services %}
+    <div class="stat k-service-stat {% if s.status == 'Opérationnel' %}is-ok{% endif %}">
+        <div class="stat-top">
+            <div class="s-label">{{ s.service }}</div>
+            <span class="stat-ico">{% include "backoffice/partials/icon.html" with name="activity" size="sm" %}</span>
+        </div>
+        <div style="margin: 4px 0;"><span class="badge badge-{{ s.status|tone }}" style="font-size: 13px; padding: 4px 14px;">{{ s.status }}</span></div>
+        <div class="s-note tabular">{{ s.active_incidents }} incident(s) en cours</div>
+    </div>
+    {% endfor %}
+</div>
+
+<div class="grid-main">
+    <div class="card">
+        <div class="card-head">
+            <div class="card-title-row">
+                <span class="card-ico">{% include "backoffice/partials/icon.html" with name="alert-triangle" size="sm" %}</span>
+                <div>
+                    <div class="card-title">Incidents techniques</div>
+                    <div class="card-sub">Une panne ou un problème constaté sur l'application.</div>
+                </div>
+            </div>
+        </div>
+        <div class="table-wrap">
+            <table class="table">
+                <caption class="sr-only">Incidents techniques en cours et résolus</caption>
+                <thead><tr><th scope="col">Incident</th><th scope="col">Partie concernée</th><th scope="col">Gravité</th><th scope="col">Situation</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+                <tbody>
+                    {% for i in incidents %}
+                    <tr>
+                        <td><strong>{{ i.name }}</strong><div class="sub">{{ i.detail }}</div></td>
+                        <td>{{ i.service }}</td>
+                        <td><span class="badge badge-{{ i.severity|tone }}">{{ i.severity }}</span></td>
+                        <td><span class="badge badge-{{ i.status|tone }}">{{ i.status }}</span></td>
+                        <td>
+                            {% if i.status != 'Résolu' %}
+                            <div class="row" style="justify-content: flex-end; gap: 6px;">
+                                <form method="POST" action="/backoffice/supervision/incidents/{{ i.id }}/progress/" class="inline">
+                                    {% csrf_token %}
+                                    <button type="submit" class="btn btn-outline btn-sm">Prendre en charge</button>
+                                </form>
+                                <form method="POST" action="/backoffice/supervision/incidents/{{ i.id }}/resolve/" class="inline">
+                                    {% csrf_token %}
+                                    <button type="submit" class="btn btn-success btn-sm btn-pill">Marquer résolu</button>
+                                </form>
+                            </div>
+                            {% else %}
+                            <span class="small text-success" style="display: inline-flex; align-items: center; gap: 4px; font-weight: 700;">
+                                {% include "backoffice/partials/icon.html" with name="check" size="xs" %}
+                                <span>Traité</span>
+                            </span>
+                            {% endif %}
+                        </td>
+                    </tr>
+                    {% empty %}
+                    <tr>
+                        <td colspan="5" class="empty">
+                            <span class="empty-ico">{% include "backoffice/partials/icon.html" with name="check-circle" size="lg" %}</span>
+                            <span class="empty-title">Aucun incident en cours.</span>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-head">
+            <div class="card-title-row">
+                <span class="card-ico" style="background: var(--k-warning-bg); color: var(--k-warning-fg); border-color: var(--k-warning-bd);">{% include "backoffice/partials/icon.html" with name="alert-triangle" size="sm" %}</span>
+                <div>
+                    <div class="card-title">Déclarer un incident</div>
+                    <div class="card-sub">Pour garder une trace d'un problème constaté.</div>
+                </div>
+            </div>
+        </div>
+        <form method="POST" action="/backoffice/supervision/incidents/create/">
+            {% csrf_token %}
+            <div class="field">
+                <label class="lbl" for="name">Que se passe-t-il ?</label>
+                <input id="name" type="text" name="name" placeholder="Ex : les notifications n'arrivent plus" required>
+            </div>
+            <div class="field">
+                <label class="lbl" for="service">Partie concernée</label>
+                <select id="service" name="service">
+                    <option value="API et réservations">API et réservations</option>
+                    <option value="Attribution">Attribution</option>
+                    <option value="Géolocalisation">Géolocalisation</option>
+                    <option value="Notifications">Notifications</option>
+                </select>
+            </div>
+            <div class="field">
+                <label class="lbl" for="severity">Gravité</label>
+                <select id="severity" name="severity">
+                    <option value="Faible">Faible</option>
+                    <option value="Normale" selected>Normale</option>
+                    <option value="Élevée">Élevée</option>
+                    <option value="Urgente">Urgente</option>
+                </select>
+            </div>
+            <div class="field">
+                <label class="lbl" for="detail">Détails</label>
+                <textarea id="detail" name="detail" rows="3" placeholder="Ce que vous avez constaté…"></textarea>
+            </div>
+            <button type="submit" class="btn btn-primary btn-block btn-pill">Enregistrer l'incident</button>
+        </form>
+    </div>
+</div>
+{% endblock %}

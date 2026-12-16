@@ -1,0 +1,61 @@
+{% extends "backoffice/base.html" %}
+{% load backoffice_extras %}
+
+{% block content %}
+<div class="card">
+    <div class="card-head">
+        <div class="card-title-row">
+            <span class="card-ico" style="background: var(--k-warning-bg); color: var(--k-warning-fg); border-color: var(--k-warning-bd);">{% include "backoffice/partials/icon.html" with name="bell" size="sm" %}</span>
+            <div>
+                <div class="card-title">Toutes les alertes</div>
+                <div class="card-sub">{% if unread_count %}<strong class="tabular">{{ unread_count }}</strong> non lue(s).{% else %}Tout est lu.{% endif %}</div>
+            </div>
+        </div>
+        <form method="POST" action="/backoffice/alerts/read-all/">
+            {% csrf_token %}
+            <button type="submit" class="btn btn-outline btn-sm btn-pill">
+                {% include "backoffice/partials/icon.html" with name="check" size="xs" %}
+                <span>Tout marquer comme lu</span>
+            </button>
+        </form>
+    </div>
+
+    <div class="list">
+        {% for a in alerts %}
+        <div class="list-item {% if not a.read %}unread{% endif %}">
+            <div class="row" style="gap: 14px;">
+                <span class="dot {% if a.read %}{% elif a.kind == 'incident' %}danger{% else %}new{% endif %}" aria-hidden="true"></span>
+                <div>
+                    <strong style="font-size: 14px;">{{ a.text }}</strong>
+                    <div class="small muted" style="margin-top: 2px;">
+                        {{ a.kind|kind_fr }} · {% if a.read %}Lue{% else %}<span class="text-warning" style="font-weight: 700;">Nouvelle</span>{% endif %}
+                    </div>
+                </div>
+            </div>
+            <div class="k-stack-sm">
+                {% if a.link %}
+                <a href="{{ a.link }}" class="btn btn-primary btn-sm btn-pill">Ouvrir →</a>
+                {% elif a.target == 'documents' and a.driver %}
+                <a href="/backoffice/documents/?driver_id={{ a.driver }}" class="btn btn-primary btn-sm btn-pill">Ouvrir →</a>
+                {% elif a.target == 'tickets' and a.ticket %}
+                <a href="/backoffice/tickets/{{ a.ticket }}/" class="btn btn-primary btn-sm btn-pill">Ouvrir →</a>
+                {% elif a.target == 'supervision' %}
+                <a href="/backoffice/supervision/" class="btn btn-primary btn-sm btn-pill">Ouvrir →</a>
+                {% endif %}
+                {% if not a.read %}
+                <form method="POST" action="/backoffice/alerts/{{ a.id }}/read/" class="inline">
+                    {% csrf_token %}
+                    <button type="submit" class="btn btn-outline btn-sm">Marquer lue</button>
+                </form>
+                {% endif %}
+            </div>
+        </div>
+        {% empty %}
+        <div class="empty">
+            <span class="empty-ico">{% include "backoffice/partials/icon.html" with name="bell" size="lg" %}</span>
+            <span class="empty-title">Aucune alerte pour le moment.</span>
+        </div>
+        {% endfor %}
+    </div>
+</div>
+{% endblock %}

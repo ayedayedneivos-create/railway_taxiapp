@@ -1,0 +1,132 @@
+{% extends "backoffice/base.html" %}
+{% load backoffice_extras %}
+
+{% block content %}
+<div class="card">
+    <div class="spread">
+        <div class="card-title-row">
+            <span class="card-ico">{% include "backoffice/partials/icon.html" with name="file-check" size="sm" %}</span>
+            <div>
+                <div class="card-title">{{ current_driver.name|default:"Aucun dossier sélectionné" }}</div>
+                <div class="card-sub">
+                    {% if current_driver %}
+                    {{ compliance.approved_count }} document(s) approuvé(s) sur {{ compliance.total_count }}
+                    · <a href="/backoffice/drivers/{{ current_driver.driver_id }}/" style="color: var(--k-info-fg); font-weight: 700;">Ouvrir la fiche du chauffeur</a>
+                    {% else %}
+                    Aucun dossier chauffeur en base pour le moment.
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+        <form method="GET" class="row">
+            <label class="lbl" for="driver_id" style="margin: 0;">Chauffeur :</label>
+            <select id="driver_id" name="driver_id" onchange="this.form.submit()" style="min-width: 240px; width: auto;">
+                {% for d in drivers %}
+                <option value="{{ d.driver_id }}" {% if d.driver_id == driver_id %}selected{% endif %}>{{ d.name }}</option>
+                {% endfor %}
+            </select>
+        </form>
+    </div>
+</div>
+
+<div class="docs-layout">
+    <div class="card" style="padding: 16px;">
+        <div class="section-title" style="padding: 2px 6px 4px;">Les {{ current_driver.docs|length }} documents</div>
+        <div class="list" style="gap: 8px;">
+            {% for p in current_driver.docs %}
+            <a href="/backoffice/documents/?driver_id={{ current_driver.driver_id }}&doc_id={{ p.id }}" class="list-item k-doc-item {% if p.id == doc_id %}is-active{% endif %}">
+                <div style="min-width: 0;">
+                    <strong style="display: block; font-size: 13px;">{{ p.name }}</strong>
+                    <span class="small muted">{% if p.dated %}Avec date de validité{% else %}Sans date de validité{% endif %}</span>
+                </div>
+                <span class="badge badge-{{ p.status|tone }}" style="font-size: 11px;">{{ p.status|fr }}</span>
+            </a>
+            {% endfor %}
+        </div>
+    </div>
+
+    <div class="card">
+        {% if current_doc %}
+        <div class="card-head">
+            <div>
+                <div class="card-title" style="font-size: 18px;">{{ current_doc.name }}</div>
+                <div class="card-sub">
+                    Dernier envoi : {{ current_doc.date|default:"jamais" }} · Version {{ current_doc.version }}
+                    {% if current_doc.expires %}· Valable jusqu'au <strong class="tabular">{{ current_doc.expires }}</strong> <span class="small muted">(date indiquée par le chauffeur : à vérifier sur le papier)</span>{% endif %}
+                </div>
+            </div>
+            <span class="badge badge-{{ current_doc.status|tone }}" style="font-size: 13px; padding: 5px 14px;">{{ current_doc.status|fr }}</span>
+        </div>
+
+        {% if current_doc.file %}
+        <div class="k-preview-frame">
+            {% if current_doc.file.content_type == "application/pdf" %}
+            <iframe title="Aperçu du document : {{ current_doc.name }}" src="/backoffice/drivers/{{ current_driver.driver_id }}/documents/{{ current_doc.id }}/file/"></iframe>
+            {% else %}
+            <img src="/backoffice/drivers/{{ current_driver.driver_id }}/documents/{{ current_doc.id }}/file/" alt="Document {{ current_doc.name }} envoyé par le chauffeur">
+            {% endif %}
+            <p class="small muted" style="margin-top: 12px;">
+                <a href="/backoffice/drivers/{{ current_driver.driver_id }}/documents/{{ current_doc.id }}/file/?download=1" style="color: var(--k-info-fg); font-weight: 700;">Télécharger le fichier</a>
+                · Chaque consultation est enregistrée dans le journal.
+            </p>
+        </div>
+        {% else %}
+        <div class="alert alert-warning" style="justify-content: center; border-style: dashed;">
+            {% include "backoffice/partials/icon.html" with name="alert-triangle" size="sm" %}
+            <span>Le chauffeur n'a pas encore envoyé ce document.</span>
+        </div>
+        {% endif %}
+
+        {% if current_doc.reason %}
+        <div class="alert alert-danger">
+            {% include "backoffice/partials/icon.html" with name="ban" size="sm" %}
+            <span><strong>Motif du refus :</strong> {{ current_doc.reason }}</span>
+        </div>
+        {% endif %}
+
+        <div class="k-card-subpanel" style="margin-bottom: 18px;">
+            <h4 style="font-size: 13.5px; margin-bottom: 12px;">Votre décision sur ce document</h4>
+            <div class="row" style="align-items: flex-start;">
+                <form method="POST" action="/backoffice/documents/{{ current_driver.driver_id }}/{{ current_doc.id }}/review/" class="inline">
+                    {% csrf_token %}
+                    <input type="hidden" name="decision" value="APPROUVE">
+                    <button type="submit" class="btn btn-success btn-pill">
+                        {% include "backoffice/partials/icon.html" with name="check" size="sm" %}
+                        <span>Approuver ce document</span>
+                    </button>
+                </form>
+                <form method="POST" action="/backoffice/documents/{{ current_driver.driver_id }}/{{ current_doc.id }}/review/" class="k-stack-sm" style="flex: 1; min-width: 240px;">
+                    {% csrf_token %}
+                    <input type="hidden" name="decision" value="REFUSE">
+                    <label class="sr-only" for="docRejectReason">Motif du refus du document</label>
+                    <input id="docRejectReason" type="text" name="reason" placeholder="Motif du refus (obligatoire)" required style="min-width: 200px;">
+                    <button type="submit" class="btn btn-danger btn-pill">Refuser</button>
+                </form>
+            </div>
+            <form method="POST" action="/backoffice/documents/{{ current_driver.driver_id }}/{{ current_doc.id }}/review/" style="margin-top: 12px;">
+                {% csrf_token %}
+                <input type="hidden" name="decision" value="RENEW">
+                <button type="submit" class="btn btn-outline btn-sm" title="Pour tester : simule un nouvel envoi de ce document par le chauffeur">Test : simuler un nouvel envoi</button>
+            </form>
+        </div>
+
+        <div class="spread" style="border-top: 1px solid var(--k-border); padding-top: 16px;">
+            <div>
+                <strong style="font-size: 14px;">Valider tout le dossier du chauffeur</strong>
+                <div class="small muted">Disponible quand tous les documents sont approuvés.</div>
+            </div>
+            <form method="POST" action="/backoffice/drivers/{{ current_driver.driver_id }}/action/">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="approve">
+                <button type="submit" class="btn btn-primary btn-pill" {% if not compliance.approved_count == compliance.total_count %}disabled{% endif %}>Valider le dossier complet</button>
+            </form>
+        </div>
+        {% else %}
+        <div class="empty">
+            <span class="empty-ico">{% include "backoffice/partials/icon.html" with name="file-check" size="lg" %}</span>
+            <span class="empty-title">Aucun document à afficher pour ce chauffeur.</span>
+        </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

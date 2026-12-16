@@ -1,0 +1,158 @@
+{% extends "backoffice/base.html" %}
+{% load backoffice_extras %}
+
+{% block content %}
+<div class="card">
+    <div class="card-head">
+        <div class="card-title-row">
+            <span class="card-ico">{% include "backoffice/partials/icon.html" with name="map" size="sm" %}</span>
+            <div>
+                <div class="card-title">Liste des courses</div>
+                <div class="card-sub">{{ total_rides|default:rides|length }} course(s) au total.</div>
+            </div>
+        </div>
+        <div class="row" style="gap: 10px; align-items: center;">
+            <div class="k-filter-tabs" role="tablist" aria-label="Filtrer les courses par statut">
+                <a href="/backoffice/rides/" role="tab" aria-selected="{% if selected_status == 'Tous' %}true{% else %}false{% endif %}" class="k-filter-tab {% if selected_status == 'Tous' %}active{% endif %}">Toutes</a>
+                <a href="/backoffice/rides/?status=EN_COURS" role="tab" aria-selected="{% if selected_status == 'EN_COURS' %}true{% else %}false{% endif %}" class="k-filter-tab {% if selected_status == 'EN_COURS' %}active{% endif %}">En cours</a>
+                <a href="/backoffice/rides/?status=TERMINEE" role="tab" aria-selected="{% if selected_status == 'TERMINEE' %}true{% else %}false{% endif %}" class="k-filter-tab {% if selected_status == 'TERMINEE' %}active{% endif %}">Terminées</a>
+                <a href="/backoffice/rides/?status=ANNULEE" role="tab" aria-selected="{% if selected_status == 'ANNULEE' %}true{% else %}false{% endif %}" class="k-filter-tab {% if selected_status == 'ANNULEE' %}active{% endif %}">Annulées</a>
+            </div>
+            <a href="/backoffice/export/rides.csv" class="btn btn-outline btn-sm btn-pill">
+                {% include "backoffice/partials/icon.html" with name="download" size="xs" %}
+                <span>Exporter en CSV</span>
+            </a>
+        </div>
+    </div>
+
+    <div class="table-wrap">
+        <table class="table">
+            <caption class="sr-only">Liste des courses</caption>
+            <thead>
+                <tr>
+                    <th scope="col">Date</th>
+                    <th scope="col">Statut</th>
+                    <th scope="col">Passager</th>
+                    <th scope="col">Chauffeur</th>
+                    <th scope="col">Trajet</th>
+                    <th scope="col">Montant</th>
+                    <th scope="col">Note</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for r in rides %}
+                <tr>
+                    <td class="small tabular">{{ r.created_at|default:"—" }}</td>
+                    <td><span class="badge badge-{{ r.status|tone }}">{{ r.status|fr }}</span></td>
+                    <td>{{ r.passenger_name|default:"—" }}{% if r.passenger_phone %}<div class="sub tabular">{{ r.passenger_phone }}</div>{% endif %}</td>
+                    <td>{{ r.driver_name|default:"—" }}{% if r.driver_phone %}<div class="sub tabular">{{ r.driver_phone }}</div>{% endif %}</td>
+                    <td>
+                        <div class="k-route-line">
+                            <span class="k-route-dot" aria-hidden="true"></span>
+                            <span>{{ r.origin_label }}</span>
+                        </div>
+                        <div class="sub">→ {{ r.destination_label }}</div>
+                    </td>
+                    <td class="tabular"><strong>{{ r.amount_tnd }}</strong></td>
+                    <td>
+                        {% if r.rating and r.rating != "—" %}
+                        <span class="k-star">{% include "backoffice/partials/icon.html" with name="star" size="xs" %}{{ r.rating }}/5</span>
+                        {% else %}
+                        <span class="muted">—</span>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% empty %}
+                <tr>
+                    <td colspan="7" class="empty">
+                        <span class="empty-ico">{% include "backoffice/partials/icon.html" with name="map" size="lg" %}</span>
+                        <span class="empty-title">Aucune course pour ce filtre.</span>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% if total_pages > 1 %}
+    <div class="row" style="justify-content: space-between; align-items: center; margin-top: 14px;">
+        <span class="small muted tabular">Page {{ page }} / {{ total_pages }} ({{ total_rides }} course(s))</span>
+        <div class="row" style="gap: 8px;">
+            {% if has_prev %}<a href="?page={{ prev_page }}{% if selected_status and selected_status != 'Tous' %}&status={{ selected_status|urlencode }}{% endif %}" class="btn btn-outline btn-sm">Précédent</a>{% endif %}
+            {% if has_next %}<a href="?page={{ next_page }}{% if selected_status and selected_status != 'Tous' %}&status={{ selected_status|urlencode }}{% endif %}" class="btn btn-outline btn-sm">Suivant</a>{% endif %}
+        </div>
+    </div>
+    {% endif %}
+</div>
+
+<div class="card">
+    <div class="card-head">
+        <div class="card-title-row">
+            <span class="card-ico" style="background: var(--k-warning-bg); color: var(--k-warning-fg); border-color: var(--k-warning-bd);">{% include "backoffice/partials/icon.html" with name="calendar" size="sm" %}</span>
+            <div>
+                <div class="card-title">Réservations programmées (« Planifier un taxi »)</div>
+                <div class="card-sub">{{ scheduled_rides|length }} réservation(s) programmée(s) en base MongoDB.</div>
+            </div>
+        </div>
+    </div>
+
+    <div class="table-wrap">
+        <table class="table">
+            <caption class="sr-only">Réservations programmées</caption>
+            <thead>
+                <tr>
+                    <th scope="col">Prévue pour</th>
+                    <th scope="col">Statut</th>
+                    <th scope="col">Passager</th>
+                    <th scope="col">Trajet</th>
+                    <th scope="col">Détails</th>
+                    <th scope="col">Prix proposé</th>
+                    <th scope="col">Chauffeur / Affectation</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for sr in scheduled_rides %}
+                <tr>
+                    <td class="small tabular">{{ sr.scheduled_at }}</td>
+                    <td>
+                        <span class="badge badge-{{ sr.status|tone }}">{{ sr.status|fr }}</span>
+                        {% if sr.needs_admin %}<div class="sub text-warning" style="font-weight: 700;">Intervention requise</div>{% endif %}
+                    </td>
+                    <td>{{ sr.passenger_name }}{% if sr.passenger_phone %}<div class="sub tabular">{{ sr.passenger_phone }}</div>{% endif %}</td>
+                    <td>
+                        <div class="k-route-line">
+                            <span class="k-route-dot" aria-hidden="true"></span>
+                            <span>{{ sr.origin_label }}</span>
+                        </div>
+                        <div class="sub">→ {{ sr.destination_label }}</div>
+                    </td>
+                    <td class="small tabular">{{ sr.passengers_count }} pax{% if sr.has_luggage %} · Bagages{% endif %}</td>
+                    <td class="tabular"><strong>{{ sr.amount_tnd }}</strong></td>
+                    <td>
+                        {% if sr.status == "pending" and assignable_drivers %}
+                        <form method="post" action="/backoffice/scheduled-rides/{{ sr.id }}/assign/" class="row" style="gap: 6px; align-items: center;">
+                            {% csrf_token %}
+                            <select name="driver_id" class="input" aria-label="Choisir un chauffeur pour la réservation prévue le {{ sr.scheduled_at }}" style="min-width: 150px; max-width: 210px; width: auto; padding: 6px 10px; font-size: 12.5px;">
+                                {% for d in assignable_drivers %}
+                                <option value="{{ d.id }}">{{ d.label }}</option>
+                                {% endfor %}
+                            </select>
+                            <button type="submit" class="btn btn-primary btn-sm btn-pill">Affecter</button>
+                        </form>
+                        {% else %}
+                        {{ sr.driver_name|default:"—" }}{% if sr.driver_phone %}<div class="sub tabular">{{ sr.driver_phone }}</div>{% endif %}
+                        {% endif %}
+                    </td>
+                </tr>
+                {% empty %}
+                <tr>
+                    <td colspan="7" class="empty">
+                        <span class="empty-ico">{% include "backoffice/partials/icon.html" with name="calendar" size="lg" %}</span>
+                        <span class="empty-title">Aucune réservation programmée enregistrée.</span>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}

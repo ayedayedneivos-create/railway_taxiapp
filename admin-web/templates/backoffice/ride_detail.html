@@ -1,0 +1,66 @@
+{% extends "backoffice/base.html" %}
+{% load backoffice_extras %}
+
+{% block content %}
+<a href="/backoffice/rides/" class="back-link">
+    {% include "backoffice/partials/icon.html" with name="arrow-left" size="xs" %}
+    <span>Retour aux courses</span>
+</a>
+
+<div class="card">
+    <div class="spread">
+        <div class="card-title-row">
+            <span class="card-ico">{% include "backoffice/partials/icon.html" with name="map" size="sm" %}</span>
+            <div>
+                <div class="card-title">Détail de la course</div>
+                <div class="card-sub">Référence : <span class="tabular">{{ ride.id }}</span> · Créée le {{ ride.date }}</div>
+            </div>
+        </div>
+        <span class="badge badge-{{ ride.status|tone }}" style="font-size: 13px; padding: 6px 14px;">{{ ride.status|fr }}</span>
+    </div>
+</div>
+
+<div class="grid-2">
+    <div class="card">
+        <div class="card-head">
+            <div class="card-title-row">
+                <span class="card-ico">{% include "backoffice/partials/icon.html" with name="navigation" size="sm" %}</span>
+                <div class="card-title">Trajet et tarif</div>
+            </div>
+        </div>
+        <div class="table-wrap" tabindex="0" role="region" aria-label="Détails du trajet">
+            <table class="table kv">
+                <caption class="sr-only">Détails du trajet et tarif</caption>
+                <tbody>
+                    <tr><td>Départ</td><td><strong>{{ ride.from }}</strong></td></tr>
+                    <tr><td>Destination</td><td><strong>{{ ride.to }}</strong></td></tr>
+                    <tr><td>Montant déclaré</td><td class="tabular"><strong>{{ ride.amount }}</strong></td></tr>
+                    <tr><td>Affectée le</td><td class="tabular">{{ ride.assigned_at }}</td></tr>
+                    <tr><td>Terminée le</td><td class="tabular">{{ ride.finished_at }}</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-head">
+            <div class="card-title-row">
+                <span class="card-ico">{% include "backoffice/partials/icon.html" with name="user" size="sm" %}</span>
+                <div class="card-title">Passager et chauffeur</div>
+            </div>
+        </div>
+        <div class="table-wrap" tabindex="0" role="region" aria-label="Acteurs de la course">
+            <table class="table kv">
+                <caption class="sr-only">Passager, chauffeur et évaluation</caption>
+                <tbody>
+                    <tr><td>Passager</td><td><strong>{{ ride.passenger }}</strong></td></tr>
+                    <tr><td>Chauffeur</td><td><strong>{{ ride.driver }}</strong></td></tr>
+                    <tr><td>Note passager</td><td class="tabular">{% if ride.rating %}{{ ride.rating }} / 5{% else %}—{% endif %}</td></tr>
+                    <tr><td>Commentaire</td><td>{{ ride.rating_comment|default:"—" }}</td></tr>
+                    <tr><td>Motif d'annulation</td><td>{% if ride.cancellation_reason %}{{ ride.cancellation_reason }}{% if ride.cancelled_by %} ({{ ride.cancelled_by }}){% endif %}{% else %}—{% endif %}</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}

@@ -1,0 +1,67 @@
+{% extends "backoffice/base.html" %}
+
+{% block content %}
+<div class="card">
+    <div class="card-head">
+        <div class="card-title-row">
+            <span class="card-ico" style="background: var(--k-warning-bg); color: var(--k-warning-fg); border-color: var(--k-warning-bd);">{% include "backoffice/partials/icon.html" with name="alert-triangle" size="sm" %}</span>
+            <div>
+                <div class="card-title">Signalements &amp; Réclamations Utilisateurs</div>
+                <div class="card-sub">{{ reports|length }} signalement(s) enregistré(s).</div>
+            </div>
+        </div>
+    </div>
+
+    {% if reports %}
+    <div class="table-wrap">
+        <table class="table">
+            <caption class="sr-only">Signalements et réclamations utilisateurs</caption>
+            <thead>
+                <tr>
+                    <th scope="col">ID Signalement</th>
+                    <th scope="col">Auteur</th>
+                    <th scope="col">Rôle</th>
+                    <th scope="col">Motif / Description</th>
+                    <th scope="col">Statut</th>
+                    <th scope="col">Date</th>
+                    <th scope="col">Action</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for rep in reports %}
+                <tr>
+                    <td><code>{{ rep.id|slice:":8" }}...</code></td>
+                    <td class="tabular">{{ rep.reporter_phone }}</td>
+                    <td><span class="badge badge-neutral">{{ rep.reporter_role }}</span></td>
+                    <td>{{ rep.content }}</td>
+                    <td>
+                        {% if rep.status == 'NEW' %}
+                        <span class="badge badge-warning">À Traiter</span>
+                        {% else %}
+                        <span class="badge badge-success">Résolu</span>
+                        {% endif %}
+                    </td>
+                    <td class="small tabular">{{ rep.created_at }}</td>
+                    <td>
+                        {% if rep.status == 'NEW' %}
+                        <form action="/backoffice/reports/{{ rep.id }}/close/" method="POST" class="inline">
+                            {% csrf_token %}
+                            <button type="submit" class="btn btn-success btn-sm btn-pill">Marquer comme Traité</button>
+                        </form>
+                        {% else %}
+                        <span class="small text-success" style="font-weight: 700;">✓ Traité</span>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <div class="empty">
+        <span class="empty-ico">{% include "backoffice/partials/icon.html" with name="check-circle" size="lg" %}</span>
+        <span class="empty-title">Aucun incident ou signalement signalé.</span>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}

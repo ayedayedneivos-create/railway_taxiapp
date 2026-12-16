@@ -1,0 +1,36 @@
+{% extends "backoffice/base.html" %}
+{% load static backoffice_extras %}
+
+{% block content %}
+<a href="/backoffice/passengers/" class="back-link">
+    {% include "backoffice/partials/icon.html" with name="arrow-left" size="xs" %}
+    <span>Retour aux passagers</span>
+</a>
+
+<div class="card">
+    <div class="row" style="gap: 16px; margin-bottom: 20px; flex-wrap: nowrap;">
+        {% if p.picture_url %}
+        <img src="{{ p.picture_url }}" alt="" referrerpolicy="no-referrer" class="k-role-avatar k-role-avatar--lg">
+        {% else %}
+        <img src="{% static 'backoffice/img/passenger_illustration.png' %}" width="512" height="512" alt="Passager" class="k-role-avatar k-role-avatar--lg">
+        {% endif %}
+        <div>
+            <h2 style="font-size: 20px; font-weight: 800;">{{ p.name }} {{ p.last_name }}</h2>
+            <span class="badge badge-{{ p.status|tone }}" style="margin-top: 6px;">{{ p.status|fr }}</span>
+        </div>
+    </div>
+    <div class="table-wrap">
+        <table class="table kv">
+            <caption class="sr-only">Fiche détaillée du passager</caption>
+            <tbody>
+                <tr><td>E-mail</td><td>{{ p.email|default:"—" }}</td></tr>
+                <tr><td>Téléphone</td><td class="tabular">{{ p.phone|default:"—" }}</td></tr>
+                <tr><td>Inscrit avec</td><td>{% if p.provider == "google" %}Google{% else %}Son téléphone{% endif %}</td></tr>
+                <tr><td>Inscrit le</td><td class="tabular">{{ p.created_at }}</td></tr>
+                <tr><td>Nombre de courses</td><td class="tabular"><strong>{{ p.rides_count }}</strong></td></tr>
+                <tr><td>Signalements</td><td class="tabular">{{ p.reports_count }}</td></tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}

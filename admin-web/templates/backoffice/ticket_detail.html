@@ -1,0 +1,125 @@
+{% extends "backoffice/base.html" %}
+{% load backoffice_extras %}
+
+{% block content %}
+<a href="/backoffice/tickets/" class="back-link">
+    {% include "backoffice/partials/icon.html" with name="arrow-left" size="xs" %}
+    <span>Retour aux réclamations</span>
+</a>
+
+<div class="grid-main">
+    <div class="card">
+        <div class="card-head">
+            <div>
+                <div class="card-title" style="font-size: 18px;">{{ ticket.category }}</div>
+                <div class="card-sub">
+                    N° {{ ticket.id }} · Envoyée par <strong>{{ ticket.author }}</strong> ({{ ticket.role }}) le {{ ticket.created }}
+                    {% if ticket.ride %}· Course concernée : <strong>{{ ticket.ride }}</strong>{% endif %}
+                </div>
+            </div>
+            <span class="badge badge-{{ ticket.status|tone }}" style="font-size: 13px; padding: 5px 14px;">{{ ticket.status }}</span>
+        </div>
+
+        <div class="k-msg-box">
+            <strong style="display: block; margin-bottom: 6px; font-size: 13px;">Message de départ</strong>
+            <div>{{ ticket.description }}</div>
+        </div>
+
+        <h3 style="font-size: 14px; margin-bottom: 12px;">Échanges</h3>
+        <div class="list" style="margin-bottom: 22px;">
+            {% for m in ticket.messages %}
+            <div class="list-item k-msg {% if m.internal %}k-msg--internal{% elif 'Admin' in m.author %}k-msg--admin{% endif %}">
+                <div class="spread small" style="margin-bottom: 5px;">
+                    <strong style="display: inline-flex; align-items: center; gap: 6px;">
+                        {% if m.internal %}{% include "backoffice/partials/icon.html" with name="lock" size="xs" %}{% endif %}
+                        <span>{{ m.author }}{% if m.internal %} · Note interne (invisible pour l'utilisateur){% endif %}</span>
+                    </strong>
+                    <span class="muted tabular">{{ m.time }}</span>
+                </div>
+                <div style="font-size: 13.5px;">{{ m.text }}</div>
+            </div>
+            {% empty %}
+            <div class="empty" style="padding: 16px 0 !important;">Aucun message pour le moment.</div>
+            {% endfor %}
+        </div>
+
+        {% if ticket.status != 'Clôturée' %}
+        <form method="POST" action="/backoffice/tickets/{{ ticket.id }}/reply/" style="border-top: 1px solid var(--k-border); padding-top: 18px;">
+            {% csrf_token %}
+            <label class="lbl" for="text">Écrire une réponse ou une note</label>
+            <textarea id="text" name="text" rows="3" placeholder="Votre message…" required style="margin-bottom: 12px;"></textarea>
+            <div class="spread">
+                <label class="small muted" style="display: inline-flex; align-items: center; gap: 8px; cursor: pointer;">
+                    <input type="checkbox" name="internal" value="1">
+                    {% include "backoffice/partials/icon.html" with name="lock" size="xs" %}
+                    <span>Note interne (seule l'équipe la voit)</span>
+                </label>
+                <button type="submit" class="btn btn-primary btn-pill">
+                    {% include "backoffice/partials/icon.html" with name="send" size="xs" %}
+                    <span>Envoyer</span>
+                </button>
+            </div>
+        </form>
+        {% else %}
+        <div class="alert alert-info" style="justify-content: center; margin: 0;">
+            {% include "backoffice/partials/icon.html" with name="info" size="sm" %}
+            <span>Cette réclamation est clôturée. Changez son statut pour pouvoir écrire de nouveau.</span>
+        </div>
+        {% endif %}
+    </div>
+
+    <div class="stack">
+        <div class="card">
+            <div class="card-head">
+                <div class="card-title-row">
+                    <span class="card-ico">{% include "backoffice/partials/icon.html" with name="settings" size="sm" %}</span>
+                    <div class="card-title">Suivi</div>
+                </div>
+            </div>
+            <form method="POST" action="/backoffice/tickets/{{ ticket.id }}/update/">
+                {% csrf_token %}
+                <div class="field">
+                    <label class="lbl" for="status">Situation</label>
+                    <select id="status" name="status">
+                        <option value="Ouverte" {% if ticket.status == 'Ouverte' %}selected{% endif %}>Ouverte</option>
+                        <option value="En cours" {% if ticket.status == 'En cours' %}selected{% endif %}>En cours</option>
+                        <option value="En attente de réponse" {% if ticket.status == 'En attente de réponse' %}selected{% endif %}>En attente de réponse</option>
+                        <option value="Résolue" {% if ticket.status == 'Résolue' %}selected{% endif %}>Résolue</option>
+                        <option value="Clôturée" {% if ticket.status == 'Clôturée' %}selected{% endif %}>Clôturée</option>
+                    </select>
+                </div>
+                <div class="field">
+                    <label class="lbl" for="priority">Urgence</label>
+                    <select id="priority" name="priority">
+                        <option value="Faible" {% if ticket.priority == 'Faible' %}selected{% endif %}>Faible</option>
+                        <option value="Normale" {% if ticket.priority == 'Normale' %}selected{% endif %}>Normale</option>
+                        <option value="Élevée" {% if ticket.priority == 'Élevée' %}selected{% endif %}>Élevée</option>
+                        <option value="Urgente" {% if ticket.priority == 'Urgente' %}selected{% endif %}>Urgente</option>
+                    </select>
+                </div>
+                <div class="field">
+                    <label class="lbl" for="owner">Responsable</label>
+                    <select id="owner" name="owner">
+                        <option value="Non attribué" {% if ticket.owner == 'Non attribué' %}selected{% endif %}>Non attribué</option>
+                        <option value="Admin démo" {% if ticket.owner == 'Admin démo' %}selected{% endif %}>Admin démo</option>
+                        <option value="Support démo" {% if ticket.owner == 'Support démo' %}selected{% endif %}>Support démo</option>
+                    </select>
+                </div>
+                <button type="submit" class="btn btn-secondary btn-block btn-pill">Enregistrer</button>
+            </form>
+        </div>
+
+        <div class="card">
+            <div class="card-head">
+                <div class="card-title-row">
+                    <span class="card-ico">{% include "backoffice/partials/icon.html" with name="clock" size="sm" %}</span>
+                    <div class="card-title">Historique</div>
+                </div>
+            </div>
+            <ul class="timeline">
+                {% for h in ticket.history %}<li>{{ h }}</li>{% endfor %}
+            </ul>
+        </div>
+    </div>
+</div>
+{% endblock %}
