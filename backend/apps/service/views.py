@@ -21,6 +21,10 @@ class ServiceStatusView(APIView):
         km_m = int(cfg["pricing_km_fare_millimes"])
         tz = pytz.timezone(cfg.get("timezone") or settings.TIME_ZONE)
         now_local = datetime.now(tz)
+        from apps.accounts.staging_auth import (
+            is_staging_otp_active,
+            is_staging_provisional_dossier_active,
+        )
         return Response({
             "brand": BRAND_NAME,
             "is_open": bool(cfg.get("active", True)),
@@ -30,6 +34,11 @@ class ServiceStatusView(APIView):
             "hours": SERVICE_HOURS_DISPLAY,
             "schedule": {"start": SERVICE_START_HOUR, "end": SERVICE_END_HOUR},
             "server_time_local": now_local.isoformat(),
+            "app_env": getattr(settings, "APP_ENV", "production"),
+            "auth": {
+                "staging_otp_enabled": is_staging_otp_active(),
+                "staging_provisional_dossier_enabled": is_staging_provisional_dossier_active(),
+            },
             "pricing_model": "NEGOTIATED",
             "pricing_description": "Tarif suggéré ajustable avec négociation directe chauffeur-passager",
             "base_fare_millimes": base_m,

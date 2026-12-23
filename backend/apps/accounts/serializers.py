@@ -16,6 +16,8 @@ def serialize_user(doc: dict) -> dict:
         "display_name": " ".join(p for p in (doc.get("first_name"), doc.get("last_name")) if p).strip() or None,
         "picture_url": doc.get("picture_url"),
         "auth_provider": doc.get("auth_provider", "phone"),
+        "is_staging_test": bool(doc.get("is_staging_test", False)),
+        "is_staging_demo": bool(doc.get("is_staging_demo", False)),
         "created_at": _iso(doc.get("created_at")),
         "deletion_requested_at": _iso(doc.get("deletion_requested_at")),
         **_driver_application(doc),
@@ -28,12 +30,14 @@ def _driver_application(doc: dict) -> dict:
         return {}
     from persistence.repositories.accounts_repo import find_driver_profile
     from domain.driver_application import effective_status, STATUS_MESSAGES
+    from apps.accounts.staging_auth import is_staging_demo_driver_active
     profile = find_driver_profile(str(doc["_id"]))
     status = effective_status(profile)
     return {
         "application_status": status,
         "application_message": STATUS_MESSAGES.get(status),
         "application_reason": (profile or {}).get("application_reason") or "",
+        "staging_demo_access": is_staging_demo_driver_active(profile, doc),
     }
 
 

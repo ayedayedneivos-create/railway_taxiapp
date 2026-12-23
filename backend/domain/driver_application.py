@@ -101,10 +101,13 @@ def normalize_phone(value) -> str | None:
 
 
 def parse_date(value) -> date | None:
-    try:
-        return datetime.strptime(str(value).strip(), "%Y-%m-%d").date()
-    except (TypeError, ValueError):
-        return None
+    raw = str(value or "").strip()
+    for fmt in ("%Y-%m-%d", "%d/%m/%Y"):
+        try:
+            return datetime.strptime(raw, fmt).date()
+        except (TypeError, ValueError):
+            continue
+    return None
 
 
 def validate_personal(data: dict, today: date | None = None) -> tuple[dict, dict]:

@@ -1,4 +1,5 @@
 """Configuration Django principale du backend Koursa (MongoDB, DRF, sécurité, géo)."""
+import importlib.util
 import os
 import sys
 from pathlib import Path
@@ -28,12 +29,16 @@ ALLOWED_HOSTS = [
     for h in os.environ.get("ALLOWED_HOSTS", "localhost,127.0.0.1").split(",")
     if h.strip()
 ]
+_RAILWAY_DOMAIN = os.environ.get("RAILWAY_PUBLIC_DOMAIN", "").strip()
+if _RAILWAY_DOMAIN and _RAILWAY_DOMAIN not in ALLOWED_HOSTS:
+    ALLOWED_HOSTS.append(_RAILWAY_DOMAIN)
 if not ALLOWED_HOSTS:
     ALLOWED_HOSTS = ["localhost", "127.0.0.1"]
 if _IS_TESTING and "testserver" not in ALLOWED_HOSTS:
     ALLOWED_HOSTS.append("testserver")
 if not DEBUG and not _IS_TESTING:
     SECURE_SSL_REDIRECT = os.environ.get("SECURE_SSL_REDIRECT", "True").strip().lower() not in ("false", "0", "no", "non")
+    SECURE_REDIRECT_EXEMPT = [r"^health$"]
     SECURE_HSTS_SECONDS = int(os.environ.get("SECURE_HSTS_SECONDS", "31536000"))
     SECURE_HSTS_INCLUDE_SUBDOMAINS = True
     SECURE_CONTENT_TYPE_NOSNIFF = True
@@ -43,6 +48,10 @@ if not DEBUG and not _IS_TESTING:
     CSRF_TRUSTED_ORIGINS = [
         o.strip() for o in os.environ.get("CSRF_TRUSTED_ORIGINS", "").split(",") if o.strip()
     ]
+    if _RAILWAY_DOMAIN:
+        _railway_origin = f"https://{_RAILWAY_DOMAIN}"
+        if _railway_origin not in CSRF_TRUSTED_ORIGINS:
+            CSRF_TRUSTED_ORIGINS.append(_railway_origin)
 APPEND_SLASH = False
 
 # ── Applications ──────────────────────────────────────────────────────────────
@@ -66,6 +75,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    *(["whitenoise.middleware.WhiteNoiseMiddleware"] if importlib.util.find_spec("whitenoise") else []),
     "django.middleware.common.CommonMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
@@ -214,13 +224,33 @@ OVERPASS_URLS = [u.strip() for u in os.environ.get(
 MAPS_REGION_CODES = [c.strip().upper() for c in os.environ.get("MAPS_REGION_CODES", "TN").split(",") if c.strip()]
 MAPS_ENGINE_OVERRIDES = {}
 
-# ── Firebase & Sécurité Dev / Fallback / Rate-limit ──────────────────────────
-FIREBASE_CREDENTIALS_PATH = os.environ.get("FIREBASE_CREDENTIALS_PATH", "")
+# ── Firebase & Sécurité Dev / Staging / Fallback / Rate-limit ────────────────
+FIREBASE_CREDENTIALS_PATH = os.environ.get("FIREBASE_CREDENTIALS_PATH", "").strip()
+FIREBASE_CREDENTIALS_JSON = os.environ.get("FIREBASE_CREDENTIALS_JSON", "").strip()
 _RAW_DEV_OTP = os.environ.get("DEV_OTP_ENABLED", "False").strip().lower() in ("true", "1", "yes")
 if _RAW_DEV_OTP and not DEBUG and not _IS_TESTING:
     raise ImproperlyConfigured("DEV_OTP_ENABLED ne peut jamais être actif hors mode DEBUG.")
 # Mode dev simulé : désactivé par défaut (SEC-01), activable uniquement en DEBUG sans Firebase.
-DEV_OTP_ENABLED = DEBUG and _RAW_DEV_OTP and not FIREBASE_CREDENTIALS_PATH
+DEV_OTP_ENABLED = DEBUG and _RAW_DEV_OTP and not FIREBASE_CREDENTIALS_PATH and not FIREBASE_CREDENTIALS_JSON
+
+# Mode STAGING isolé : désactivé par défaut (APP_ENV=production), strictement opt-in en staging.
+APP_ENV = (os.environ.get("APP_ENV", "production") or "production").strip().lower()
+if APP_ENV not in ("development", "staging", "production"):
+    APP_ENV = "production"
+
+_RAW_STAGING_OTP = os.environ.get("STAGING_OTP_ENABLED", "False").strip().lower() in ("true", "1", "yes")
+_RAW_STAGING_PROVISIONAL_DOSSIER = os.environ.get(
+    "STAGING_PROVISIONAL_DOSSIER_ENABLED", "False"
+).strip().lower() in ("true", "1", "yes")
+
+# Fail-closed strict : actif UNIQUEMENT si APP_ENV == "staging" (jamais en production, sans casser le démarrage).
+STAGING_OTP_ENABLED = (APP_ENV == "staging") and _RAW_STAGING_OTP
+STAGING_PROVISIONAL_DOSSIER_ENABLED = (APP_ENV == "staging") and (
+    _RAW_STAGING_PROVISIONAL_DOSSIER or _RAW_STAGING_OTP
+)
+# Identifiants uniques autorisés en mode démonstration staging (strictement refusés hors staging).
+STAGING_DEMO_PHONE = os.environ.get("STAGING_DEMO_PHONE", "+21628254235").strip() or "+21628254235"
+STAGING_DEMO_OTP = os.environ.get("STAGING_DEMO_OTP", "123456").strip() or "123456"
 
 ALLOW_MONGOMOCK_FALLBACK = DEBUG and (
     os.environ.get("ALLOW_MONGOMOCK_FALLBACK", "False").strip().lower() in ("true", "1", "yes")

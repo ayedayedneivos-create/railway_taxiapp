@@ -152,13 +152,26 @@ def find_user_by_id(user_id: str) -> dict | None:
         return None
 
 
-def create_passenger(phone: str, first_name: str, consents: dict) -> dict:
+def create_passenger(
+    phone: str,
+    first_name: str,
+    consents: dict,
+    *,
+    auth_provider: str = "firebase_phone",
+    is_staging_test: bool = False,
+    is_staging_demo: bool = False,
+    role_locked: bool = True,
+) -> dict:
     doc = {
         "phone": phone,
         "role": "passenger",
+        "auth_provider": auth_provider,
         "first_name": first_name,
         "consents": consents,
         "status": "active",
+        "role_locked": bool(role_locked),
+        "is_staging_test": bool(is_staging_test),
+        "is_staging_demo": bool(is_staging_demo),
         "deletion_requested_at": None,
         "deletion_effective_at": None,
         "created_at": _utc_now(),
@@ -168,6 +181,73 @@ def create_passenger(phone: str, first_name: str, consents: dict) -> dict:
     result = get_db().users.insert_one(doc)
     doc["_id"] = result.inserted_id
     return doc
+
+
+def create_phone_driver(
+    phone: str,
+    first_name: str = "Chauffeur",
+    *,
+    auth_provider: str = "firebase_phone",
+    is_staging_test: bool = False,
+    is_staging_demo: bool = False,
+) -> tuple[dict, bool]:
+    """
+    Crée un compte Chauffeur issu d'une vérification téléphone (Firebase en prod, ou OTP simulé en staging).
+    Sécurité identique à l'inscription Google Chauffeur :
+    - `role_locked=True` : le rôle ne peut pas être changé à la reconnexion.
+    - `application_status="DRAFT"`, `enabled=False`, `availability="HORS_LIGNE"` tant que
+      le dossier n'a pas été validé (ou finalisé pour le seul compte démo en staging).
+    Renvoie `(document, créé)`.
+    """
+    from pymongo.errors import DuplicateKeyError
+
+    existing = find_user_by_phone(phone)
+    if existing:
+        return existing, False
+
+    now = _utc_now()
+    clean_name = (first_name or "").strip() or "Chauffeur"
+    doc = {
+        "phone": phone,
+        "role": "driver",
+        "auth_provider": auth_provider,
+        "first_name": clean_name,
+        "last_name": "",
+        "status": "active",
+        "role_locked": True,
+        "is_staging_test": bool(is_staging_test),
+        "is_staging_demo": bool(is_staging_demo),
+        "deletion_requested_at": None,
+        "deletion_effective_at": None,
+        "created_at": now,
+        "updated_at": now,
+        "schema_version": 1,
+    }
+    try:
+        result = get_db().users.insert_one(doc)
+    except DuplicateKeyError:
+        existing = find_user_by_phone(phone)
+        if existing:
+            return existing, False
+        raise
+    doc["_id"] = result.inserted_id
+    get_db().driver_profiles.insert_one({
+        "user_id": doc["_id"],
+        "display_name": clean_name,
+        "city_id": "monastir",
+        "availability": "HORS_LIGNE",
+        "enabled": False,
+        "application_status": "DRAFT",
+        "is_staging_test": bool(is_staging_test),
+        "is_staging_demo": bool(is_staging_demo),
+        "staging_demo_access": False,
+        "provisional_dossier": bool(is_staging_test),
+        "personal": {"phone": phone},
+        "vehicle_info": {},
+        "created_at": now,
+        "updated_at": now,
+    })
+    return doc, True
 
 
 def update_user(user_id: str, fields: dict) -> bool:

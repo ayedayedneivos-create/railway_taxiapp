@@ -28,8 +28,7 @@ FCM_ENDPOINT_TMPL = "https://fcm.googleapis.com/v1/projects/{project_id}/message
 FCM_CONNECT_READ_TIMEOUT_S = 5.0
 
 _cred_lock = threading.Lock()
-_cached_path: str | None = None
-_cached_mtime: float | None = None
+_cached_key: tuple[str, str] | None = None
 _cached_creds = None
 _cached_project_id: str | None = None
 
@@ -39,32 +38,35 @@ def _utc_now() -> datetime:
 
 
 def _clear_credential_cache() -> None:
-    global _cached_path, _cached_mtime, _cached_creds, _cached_project_id
+    global _cached_key, _cached_creds, _cached_project_id
     with _cred_lock:
-        _cached_path = None
-        _cached_mtime = None
+        _cached_key = None
         _cached_creds = None
         _cached_project_id = None
 
 
 def _load_fcm_credentials() -> tuple[object, str] | tuple[None, None]:
-    """Charge et met en cache les identifiants OAuth2 Firebase HTTP v1 depuis FIREBASE_CREDENTIALS_PATH."""
-    global _cached_path, _cached_mtime, _cached_creds, _cached_project_id
-    cred_path = str(getattr(settings, "FIREBASE_CREDENTIALS_PATH", "") or "").strip()
-    if not cred_path or not os.path.isfile(cred_path):
+    """Charge et met en cache les identifiants OAuth2 Firebase HTTP v1 (FIREBASE_CREDENTIALS_JSON ou FIREBASE_CREDENTIALS_PATH)."""
+    global _cached_key, _cached_creds, _cached_project_id
+    from apps.accounts.firebase_credentials import (
+        firebase_credentials_cache_key,
+        load_firebase_service_account_info,
+    )
+
+    cache_key = firebase_credentials_cache_key()
+    if cache_key is None:
         return None, None
 
-    mtime = os.path.getmtime(cred_path)
     with _cred_lock:
-        if _cached_creds is None or _cached_path != cred_path or _cached_mtime != mtime:
-            with open(cred_path, "r", encoding="utf-8") as fh:
-                info = json.load(fh)
+        if _cached_creds is None or _cached_key != cache_key:
+            info = load_firebase_service_account_info()
+            if not info:
+                return None, None
             project_id = str(info.get("project_id") or "").strip()
             if not project_id:
-                raise ValueError("Champ 'project_id' absent du fichier compte de service Firebase.")
+                raise ValueError("Champ 'project_id' absent du compte de service Firebase.")
             creds = service_account.Credentials.from_service_account_info(info, scopes=[FCM_SCOPE])
-            _cached_path = cred_path
-            _cached_mtime = mtime
+            _cached_key = cache_key
             _cached_creds = creds
             _cached_project_id = project_id
         else:
@@ -176,8 +178,9 @@ def send_fcm_to_user(
     tokens = get_active_fcm_tokens(user_id, db=db)
     logger.info("[FCM] token_lookup ride_id=%s user_id=%s token_count=%d", correlation_id, user_id, len(tokens))
 
-    cred_path = str(getattr(settings, "FIREBASE_CREDENTIALS_PATH", "") or "").strip()
-    if not cred_path or not os.path.isfile(cred_path):
+    from apps.accounts.firebase_credentials import has_firebase_credentials
+
+    if not has_firebase_credentials():
         logger.info(
             "[FCM] skipped ride_id=%s user_id=%s reason=missing_firebase_credentials token_count=%d",
             correlation_id, user_id, len(tokens),

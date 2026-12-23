@@ -37,8 +37,10 @@ class IsApprovedDriver(IsDriver):
         from persistence.repositories.accounts_repo import find_driver_profile
         from domain.driver_application import is_approved, effective_status
         from domain.exceptions import DriverNotApproved
+        from apps.accounts.staging_auth import is_staging_demo_driver_active
         profile = find_driver_profile(request.user.id)
-        if profile is not None and not is_approved(profile):
+        user_doc = getattr(request.user, "_doc", None)
+        if profile is not None and not is_approved(profile) and not is_staging_demo_driver_active(profile, user_doc):
             raise DriverNotApproved(
                 "Votre dossier chauffeur n'est pas encore validé : fonctionnalité réservée aux chauffeurs approuvés.",
                 {"application_status": effective_status(profile)},

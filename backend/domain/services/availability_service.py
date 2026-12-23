@@ -42,7 +42,8 @@ def set_driver_available(user_id: str) -> dict:
     if not profile:
         raise DriverNotEnabled("Profil chauffeur introuvable ou non habilité.")
 
-    if not is_approved(profile):
+    from apps.accounts.staging_auth import is_staging_demo_driver_active
+    if not is_approved(profile) and not is_staging_demo_driver_active(profile, user):
         raise DriverNotApproved(
             "Votre dossier chauffeur n'est pas validé : vous ne pouvez pas vous mettre disponible.",
             {"application_status": effective_status(profile)},

@@ -60,6 +60,7 @@
                         {% with status=d.application_status|default:d.application %}
                         <span class="badge badge-{{ status|tone }}">{{ status|fr }}</span>
                         {% endwith %}
+                        {% if d.is_staging_test or d.provisional_dossier %}<span class="badge badge-warning">Staging test</span>{% endif %}
                         {% if d.account == 'SUSPENDU' %}<span class="badge badge-danger">Suspendu</span>{% endif %}
                     </td>
                     <td>

@@ -82,8 +82,22 @@ def nearest_eligible_driver(
     fresh_after = now - timedelta(seconds=int(gps_max_age_seconds))
     excluded_oids = [ObjectId(str(eid)) for eid in excluded if ObjectId.is_valid(str(eid))]
 
+    from apps.accounts.staging_auth import (
+        is_phone_allowed_for_staging,
+        is_staging_demo_account,
+        is_staging_otp_active,
+        is_staging_provisional_dossier_active,
+    )
+    staging_demo_dispatch_allowed = is_staging_otp_active() and is_staging_provisional_dossier_active()
+    approval_or: list[dict] = [
+        {"application_status": "APPROVED"},
+        {"application_status": {"$exists": False}},
+    ]
+    if staging_demo_dispatch_allowed:
+        approval_or.append({"is_staging_demo": True, "staging_demo_access": True})
+
     and_clauses: list[dict] = [
-        {"$or": [{"application_status": "APPROVED"}, {"application_status": {"$exists": False}}]},
+        {"$or": approval_or},
     ]
     if target_city == DEFAULT_CITY_CODE:
         and_clauses.append(
@@ -101,7 +115,7 @@ def nearest_eligible_driver(
     if excluded_oids:
         base_filter["user_id"] = {"$nin": excluded_oids}
 
-    projection = {"user_id": 1, "last_location.coordinates": 1, "city_id": 1}
+    projection = {"user_id": 1, "last_location.coordinates": 1, "city_id": 1, "application_status": 1, "is_staging_demo": 1, "staging_demo_access": 1}
 
     candidates: list[tuple[float, dict]] = []
     use_geo_near = not _is_mongomock_db(db)
@@ -150,7 +164,7 @@ def nearest_eligible_driver(
     candidate_uids = [prof["user_id"] for _, prof in candidates]
     users_by_id = {
         u["_id"]: u
-        for u in db.users.find({"_id": {"$in": candidate_uids}}, {"status": 1})
+        for u in db.users.find({"_id": {"$in": candidate_uids}}, {"status": 1, "phone": 1, "is_staging_test": 1, "is_staging_demo": 1})
     }
     for dist, prof in candidates:
         uid = prof["user_id"]
@@ -159,6 +173,16 @@ def nearest_eligible_driver(
         user = users_by_id.get(uid)
         if user is not None and str(user.get("status") or "active").lower() not in ("active", "actif"):
             continue
+        # Un chauffeur non-APPROVED ne peut être éligible QUE s'il est l'unique compte démo autorisé en STAGING.
+        if prof.get("application_status") and prof.get("application_status") != "APPROVED":
+            if not (
+                staging_demo_dispatch_allowed
+                and prof.get("is_staging_demo")
+                and prof.get("staging_demo_access")
+                and is_staging_demo_account(user)
+                and is_phone_allowed_for_staging((user or {}).get("phone"))
+            ):
+                continue
         return (dist, uid)
     return None
 

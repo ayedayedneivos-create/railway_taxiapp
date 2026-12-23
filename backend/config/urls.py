@@ -1,9 +1,11 @@
 """Routage principal du backend Django Koursa (back-office web et API REST v1)."""
+from django.http import JsonResponse
 from django.shortcuts import redirect
 from django.urls import include, path
 from config.url_helpers import api_include
 
 urlpatterns = [
+    path("health", lambda request: JsonResponse({"status": "ok"})),
     path("", lambda request: redirect("backoffice:dashboard", permanent=False)),
     path("admin/", lambda request: redirect("backoffice:dashboard", permanent=False)),
     path("backoffice/", include("backoffice.urls")),

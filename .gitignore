@@ -47,6 +47,8 @@ htmlcov/
 backend/private_media/
 backend/staticfiles/
 backend/media/
+mongodb_backup/
+**/mongodb_backup/
 
 # Logs & fichiers temporaires
 *.log

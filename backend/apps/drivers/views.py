@@ -224,10 +224,29 @@ class DriverApplicationView(APIView):
         return Response(get_application(request.user.id))
 
     def post(self, request):
+        from apps.accounts.staging_auth import is_staging_provisional_dossier_active
         from persistence.repositories.driver_application_repo import save_application
+
         personal = request.data.get("personal") if isinstance(request.data.get("personal"), dict) else {}
         vehicle = request.data.get("vehicle") if isinstance(request.data.get("vehicle"), dict) else {}
-        result = save_application(request.user.id, personal, vehicle)
+        email = request.data.get("email") if isinstance(request.data.get("email"), str) else None
+        provisional = request.data.get("provisional") if isinstance(request.data.get("provisional"), dict) else None
+        if provisional and not is_staging_provisional_dossier_active():
+            return Response(
+                {
+                    "error": "STAGING_PROVISIONAL_DISABLED",
+                    "message": "Les données provisoires de test ne sont pas autorisées sur cet environnement.",
+                    "detail": {},
+                },
+                status=403,
+            )
+        result = save_application(
+            request.user.id,
+            personal,
+            vehicle,
+            provisional=provisional,
+            email=email,
+        )
         return Response(result, status=200)
 
 
@@ -287,10 +306,22 @@ class DriverApplicationDocumentFileView(APIView):
 
 
 class DriverApplicationSubmitView(APIView):
-    """POST /api/v1/driver/application/submit — envoie le dossier (refusé tant qu'un champ ou une pièce obligatoire manque)."""
+    """POST /api/v1/driver/application/submit — envoie le dossier pour validation administrative."""
     permission_classes = [IsDriver]
 
     def post(self, request):
+        from apps.accounts.staging_auth import is_staging_provisional_dossier_active
         from persistence.repositories.driver_application_repo import submit_application
-        app = submit_application(request.user.id)
+
+        provisional_staging = bool(request.data.get("provisional_staging"))
+        if provisional_staging and not is_staging_provisional_dossier_active():
+            return Response(
+                {
+                    "error": "STAGING_PROVISIONAL_DISABLED",
+                    "message": "La soumission provisoire de test n'est pas autorisée sur cet environnement.",
+                    "detail": {},
+                },
+                status=403,
+            )
+        app = submit_application(request.user.id, provisional_staging=provisional_staging)
         return Response({"message": app["message"], "application": app}, status=200)

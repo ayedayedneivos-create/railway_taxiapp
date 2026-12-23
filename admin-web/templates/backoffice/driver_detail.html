@@ -30,8 +30,17 @@
                 <h2 style="font-size: 20px; font-weight: 800;">{{ d.name }}</h2>
                 <div class="muted small" style="margin-top: 4px;">
                     {% if d.email %}{{ d.email }}{% endif %}{% if d.email and d.phone %} · {% endif %}{% if d.phone %}{{ d.phone }}{% endif %}
-                    · Inscrit avec {% if d.auth_provider == "google" %}Google{% else %}son téléphone{% endif %}
+                    · Inscrit avec {% if d.auth_provider == "google" %}Google{% elif d.auth_provider == "staging_otp" %}OTP simulé (STAGING){% else %}son téléphone{% endif %}
                 </div>
+                {% if d.is_staging_demo %}
+                <div style="margin-top: 6px;">
+                    <span class="badge badge-warning">Compte de démonstration STAGING (dossier provisoire non vérifié)</span>
+                </div>
+                {% elif d.is_staging_test or d.provisional_dossier %}
+                <div style="margin-top: 6px;">
+                    <span class="badge badge-warning">Dossier de test STAGING (données provisoires — non validé)</span>
+                </div>
+                {% endif %}
             </div>
         </div>
         <div style="text-align: right; min-width: 190px;">
@@ -122,6 +131,12 @@
                             <a href="/backoffice/drivers/{{ d.driver_id }}/documents/{{ p.id }}/file/?download=1" class="btn btn-outline btn-sm">Télécharger</a>
                         </div>
                         <div class="sub tabular">{{ p.size_kb }} Ko</div>
+                        {% elif p.provisional %}
+                        <div class="row">
+                            <span class="badge badge-warning">Provisoire (test)</span>
+                            <a href="/backoffice/documents/?driver_id={{ d.driver_id }}&doc_id={{ p.id }}" class="btn btn-outline btn-sm btn-pill">Examiner</a>
+                        </div>
+                        <div class="sub">{{ p.provisional_label|default:"Donnée provisoire de test (STAGING)" }}</div>
                         {% else %}
                         <span class="muted small">Pas encore envoyé</span>
                         {% endif %}

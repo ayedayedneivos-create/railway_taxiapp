@@ -27,6 +27,10 @@ class MongoSessionAuthentication(BaseAuthentication):
         if user_doc.get("status") in ("suspended", "deleted"):
             raise AuthenticationFailed(f"Compte {user_doc['status']}.")
 
+        from apps.accounts.staging_auth import is_staging_demo_account, is_staging_env
+        if is_staging_demo_account(user_doc) and not is_staging_env():
+            raise AuthenticationFailed("Compte de démonstration staging non autorisé sur cet environnement.")
+
         # Attacher le document user et la session à la request
         user_obj = _MongoUser(user_doc, raw_token)
         return (user_obj, session)

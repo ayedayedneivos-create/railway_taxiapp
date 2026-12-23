@@ -50,18 +50,41 @@ def blank_documents() -> list:
     } for d in DOCUMENT_DEFINITIONS]
 
 
-def init_driver_dossier(user_id: str, name: str, email: str | None = None) -> dict:
+def init_driver_dossier(
+    user_id: str,
+    name: str,
+    email: str | None = None,
+    *,
+    is_staging_test: bool = False,
+    is_staging_demo: bool = False,
+    phone: str = "",
+) -> dict:
     """Crée le dossier de conformité VIDE d'un nouveau chauffeur (si absent). Les 10 pièces sont « MANQUANT »."""
     col = get_db()["driver_compliance"]
     existing = col.find_one({"driver_id": user_id})
     if existing:
         return existing
     now = _now()
+    history_msg = (
+        f"Dossier de démonstration STAGING créé le {_fmt(now)}"
+        if is_staging_demo
+        else (f"Dossier de test STAGING créé le {_fmt(now)}" if is_staging_test else f"Dossier créé le {_fmt(now)}")
+    )
     doc = {
-        "driver_id": user_id, "name": name, "email": email, "phone": "", "taxi": "À vérifier",
-        "account": "ACTIF", "application": da.LEGACY_APPLICATION[da.DRAFT],
-        "docs": blank_documents(), "history": [f"Dossier créé le {_fmt(now)}"],
-        "created_at": now, "updated_at": now,
+        "driver_id": user_id,
+        "name": name,
+        "email": email,
+        "phone": phone or "",
+        "taxi": "À vérifier",
+        "account": "ACTIF",
+        "application": da.LEGACY_APPLICATION[da.DRAFT],
+        "is_staging_test": bool(is_staging_test),
+        "is_staging_demo": bool(is_staging_demo),
+        "provisional_dossier": bool(is_staging_test),
+        "docs": blank_documents(),
+        "history": [history_msg],
+        "created_at": now,
+        "updated_at": now,
     }
     col.insert_one(doc)
     return doc
@@ -91,13 +114,18 @@ def public_document(d: dict) -> dict:
         "id": d["id"], "name": d["name"], "required": d.get("required", True), "dated": _is_dated(d),
         "submitted": bool(d.get("submitted")), "status": d.get("status"), "expires": d.get("expires"),
         "reason": d.get("reason") or "", "version": d.get("version", 0), "has_file": bool(f),
+        "provisional": bool(d.get("provisional")),
+        "provisional_label": d.get("provisional_label") or "",
         "content_type": f.get("content_type"), "size": f.get("size"),
         "uploaded_at": f.get("uploaded_at").isoformat() if f.get("uploaded_at") else None,
     }
 
 
 def get_application(user_id: str) -> dict:
+    from apps.accounts.staging_auth import is_staging_demo_driver_active
+
     profile = _profile(user_id)
+    user_doc = get_db().users.find_one({"_id": profile["user_id"]}) if profile else None
     status = da.effective_status(profile)
     dossier = _dossier(user_id) or {}
     docs = [public_document(d) for d in dossier.get("docs", [])]
@@ -109,6 +137,11 @@ def get_application(user_id: str) -> dict:
         "message": da.STATUS_MESSAGES.get(status),
         "reason": (profile or {}).get("application_reason") or "",
         "editable": status in da.EDITABLE_STATUSES,
+        "is_staging_test": bool((profile or {}).get("is_staging_test") or dossier.get("is_staging_test")),
+        "is_staging_demo": bool((profile or {}).get("is_staging_demo") or dossier.get("is_staging_demo")),
+        "staging_demo_access": is_staging_demo_driver_active(profile, user_doc),
+        "provisional_dossier": bool((profile or {}).get("provisional_dossier") or dossier.get("provisional_dossier")),
+        "provisional_photo": bool((profile or {}).get("provisional_photo")),
         "submitted_at": _iso((profile or {}).get("submitted_at")),
         "reviewed_at": _iso((profile or {}).get("reviewed_at")),
         "personal": (profile or {}).get("personal", {}),
@@ -136,8 +169,17 @@ def _assert_editable(profile):
         )
 
 
-def save_application(user_id: str, personal_in: dict, vehicle_in: dict) -> dict:
+def save_application(
+    user_id: str,
+    personal_in: dict,
+    vehicle_in: dict,
+    *,
+    provisional: dict | None = None,
+    email: str | None = None,
+) -> dict:
     """Enregistre le brouillon : les champs valides sont conservés, les invalides renvoyés (le dossier peut rester incomplet)."""
+    from apps.accounts.staging_auth import is_staging_provisional_dossier_active
+
     profile = _profile(user_id)
     if not profile:
         raise TaxiMException("Profil chauffeur introuvable.")
@@ -156,10 +198,90 @@ def save_application(user_id: str, personal_in: dict, vehicle_in: dict) -> dict:
     if phone and get_db().users.find_one({"phone": phone, "_id": {"$ne": profile["user_id"]}}):
         errors["personal"]["phone"] = "Ce numéro de téléphone est déjà utilisé par un autre compte."
         p_ok.pop("phone", None)
+
+    now = _now()
+    clean_email = da.clean_text(email, 120) if email else ""
+    if clean_email and "@" not in clean_email:
+        clean_email = ""
+    full_name = f"{p_ok.get('first_name', '')} {p_ok.get('last_name', '')}".strip() or profile.get("display_name") or "Chauffeur"
+    plate = v_ok.get("plate") or profile.get("vehicle_plate") or ""
+    model_label = f"{v_ok.get('brand', '')} {v_ok.get('model', '')}".strip() or profile.get("vehicle_model") or ""
+
+    profile_sets = {
+        "personal": p_ok,
+        "vehicle_info": v_ok,
+        "display_name": full_name,
+        "vehicle_plate": plate,
+        "vehicle_model": model_label,
+        "updated_at": now,
+    }
+    if clean_email:
+        profile_sets["personal_email"] = clean_email
+
+    # Données provisoires autorisées UNIQUEMENT côté serveur en mode STAGING explicite.
+    apply_provisional = bool(provisional) and is_staging_provisional_dossier_active()
+    if apply_provisional:
+        profile_sets["is_staging_test"] = True
+        profile_sets["provisional_dossier"] = True
+        if provisional.get("profile_photo"):
+            profile_sets["provisional_photo"] = True
+
     get_db().driver_profiles.update_one(
         {"user_id": profile["user_id"]},
-        {"$set": {"personal": p_ok, "vehicle_info": v_ok, "updated_at": _now()}},
+        {"$set": profile_sets},
     )
+
+    # Synchroniser les informations saisies vers driver_compliance pour consultation immédiate en Admin Web.
+    dossier = _dossier(user_id) or init_driver_dossier(
+        user_id,
+        full_name,
+        email=clean_email or None,
+        is_staging_test=bool(profile.get("is_staging_test") or apply_provisional),
+        phone=p_ok.get("phone") or "",
+    )
+    comp_sets = {
+        "name": full_name,
+        "updated_at": now,
+    }
+    if p_ok.get("phone"):
+        comp_sets["phone"] = p_ok["phone"]
+    if clean_email:
+        comp_sets["email"] = clean_email
+    if plate:
+        comp_sets["taxi"] = plate
+
+    comp_pushes = {}
+    if apply_provisional:
+        comp_sets["is_staging_test"] = True
+        comp_sets["provisional_dossier"] = True
+        raw_doc_ids = provisional.get("documents") if isinstance(provisional.get("documents"), list) else []
+        valid_ids = {d["id"] for d in DOCUMENT_DEFINITIONS}
+        target_doc_ids = {int(x) for x in raw_doc_ids if isinstance(x, int) or (isinstance(x, str) and x.isdigit())} & valid_ids
+        if provisional.get("profile_photo"):
+            target_doc_ids.add(8)  # Photo du chauffeur
+        date_str = now.strftime("%Y-%m-%d")
+        recorded = []
+        for idx, entry in enumerate(dossier.get("docs", [])):
+            if entry.get("id") in target_doc_ids and not entry.get("file") and entry.get("status") != "APPROUVE":
+                # JAMAIS APPROUVE : les pièces provisoires restent EN_EXAMEN et explicitement marquées provisoires.
+                comp_sets[f"docs.{idx}.submitted"] = True
+                comp_sets[f"docs.{idx}.provisional"] = True
+                comp_sets[f"docs.{idx}.provisional_label"] = "Donnée provisoire de test (STAGING)"
+                comp_sets[f"docs.{idx}.date"] = date_str
+                comp_sets[f"docs.{idx}.status"] = "EN_EXAMEN"
+                comp_sets[f"docs.{idx}.version"] = max(1, int(entry.get("version") or 0))
+                comp_sets[f"docs.{idx}.reason"] = ""
+                recorded.append(entry["name"])
+        if recorded:
+            comp_pushes["history"] = (
+                f"Pièces provisoires STAGING enregistrées ({', '.join(recorded)}) le {_fmt(now)} — non validées administrativement"
+            )
+
+    comp_update: dict = {"$set": comp_sets}
+    if comp_pushes:
+        comp_update["$push"] = comp_pushes
+    get_db()["driver_compliance"].update_one({"driver_id": user_id}, comp_update)
+
     return {"errors": {k: v for k, v in errors.items() if v}, "application": get_application(user_id)}
 
 
@@ -267,12 +389,35 @@ def document_file_path(driver_id: str, doc_id) -> tuple[Path, str] | None:
 
 
 # ── Envoi du dossier ──────────────────────────────────────────────────────────────────────────────────────────
-def submit_application(user_id: str) -> dict:
+def submit_application(user_id: str, *, provisional_staging: bool = False) -> dict:
+    from apps.accounts.staging_auth import (
+        is_phone_allowed_for_staging,
+        is_staging_demo_account,
+        is_staging_otp_active,
+        is_staging_provisional_dossier_active,
+    )
+
     profile = _profile(user_id)
     if not profile:
         raise TaxiMException("Profil chauffeur introuvable.")
     _assert_editable(profile)
-    dossier = _dossier(user_id) or init_driver_dossier(user_id, profile.get("display_name", "Chauffeur"))
+    user_doc = get_db().users.find_one({"_id": profile["user_id"]})
+    is_staging_submit = bool(provisional_staging and is_staging_provisional_dossier_active())
+    # Activation opérationnelle limitée EXCLUSIVEMENT à l'unique compte de démonstration (+21628254235) en STAGING.
+    # Aucun véritable chauffeur ne bénéficie jamais de cette activation, et les pièces provisoires ne sont JAMAIS APPROUVE.
+    activate_staging_demo = bool(
+        is_staging_submit
+        and is_staging_otp_active()
+        and is_staging_demo_account(user_doc)
+        and is_phone_allowed_for_staging((user_doc or {}).get("phone"))
+    )
+    dossier = _dossier(user_id) or init_driver_dossier(
+        user_id,
+        profile.get("display_name", "Chauffeur"),
+        email=profile.get("personal_email"),
+        is_staging_test=bool(profile.get("is_staging_test") or is_staging_submit),
+        is_staging_demo=bool(profile.get("is_staging_demo") or activate_staging_demo),
+    )
     # Un dossier INCOMPLET peut être envoyé : l'administration voit ce qui manque et décide. Aucun champ n'est supposé présent.
     first_time = profile.get("submitted_at") is None
     now = _now()
@@ -284,35 +429,62 @@ def submit_application(user_id: str) -> dict:
         users.update_one({"_id": profile["user_id"]}, {"$set": {**names, "updated_at": now}})
     plate = vehicle.get("plate", "")
     model_label = f"{vehicle.get('brand', '')} {vehicle.get('model', '')}".strip()
-    get_db().driver_profiles.update_one({"user_id": profile["user_id"]}, {"$set": {
+    profile_sets = {
         "application_status": da.PENDING_REVIEW, "application_reason": "", "submitted_at": now, "updated_at": now,
-        "enabled": False, "display_name": full_name,
+        "enabled": bool(activate_staging_demo),
+        "availability": "HORS_LIGNE",
+        "display_name": full_name,
         "vehicle_plate": plate, "vehicle_model": model_label, "vehicle_year": str(vehicle.get("year", "")),
         "dossier_status": "EN_ATTENTE",
-    }})
+    }
+    if is_staging_submit:
+        profile_sets["is_staging_test"] = True
+        profile_sets["provisional_dossier"] = True
+    if activate_staging_demo:
+        profile_sets["is_staging_demo"] = True
+        profile_sets["staging_demo_access"] = True
+    get_db().driver_profiles.update_one({"user_id": profile["user_id"]}, {"$set": profile_sets})
     # Pièces envoyées et non encore décidées : « en examen ». Pièces approuvées conservées ; pièces absentes ou refusées inchangées.
     doc_sets = {
         "name": full_name,
         "phone": personal.get("phone") or dossier.get("phone"),
+        "email": profile.get("personal_email") or dossier.get("email"),
         "taxi": plate or dossier.get("taxi"),
         "application": da.LEGACY_APPLICATION[da.PENDING_REVIEW],
         "updated_at": now,
     }
+    if is_staging_submit:
+        doc_sets["is_staging_test"] = True
+        doc_sets["provisional_dossier"] = True
+    if activate_staging_demo:
+        doc_sets["is_staging_demo"] = True
+        doc_sets["staging_demo_access"] = True
     for idx, d in enumerate(dossier["docs"]):
         if d.get("submitted") and d.get("status") not in ("APPROUVE", "REFUSE"):
             doc_sets[f"docs.{idx}.status"] = "EN_EXAMEN"
+    hist_label = (
+        f"Dossier de démonstration STAGING finalisé (données provisoires non vérifiées — accès démo staging activé) le {_fmt(now)}"
+        if activate_staging_demo
+        else (
+            f"Dossier de test STAGING envoyé avec données provisoires le {_fmt(now)}"
+            if is_staging_submit or profile.get("provisional_dossier")
+            else f"Dossier envoyé pour validation le {_fmt(now)}"
+        )
+    )
     get_db()["driver_compliance"].update_one(
         {"driver_id": user_id},
         {
             "$set": doc_sets,
-            "$push": {"history": f"Dossier envoyé pour validation le {_fmt(now)}"},
+            "$push": {"history": hist_label},
             "$inc": {"version": 1},
         },
     )
-    text = ("Nouveau Chauffeur inscrit. Son dossier est en attente de validation." if first_time
-            else "Chauffeur : dossier corrigé et renvoyé, en attente de validation.")
+    text = ("Nouveau Chauffeur de démonstration (STAGING). Dossier provisoire consultable."
+            if (first_time and (is_staging_submit or profile.get("is_staging_test")))
+            else ("Nouveau Chauffeur inscrit. Son dossier est en attente de validation." if first_time
+                  else "Chauffeur : dossier corrigé et renvoyé, en attente de validation."))
     notify_admin("dossier", text, f"/backoffice/drivers/{user_id}/", user_id=user_id, driver=user_id)
-    log_audit_event("Dossier chauffeur envoyé", user_id, "inscription" if first_time else "renvoi après correction", "Chauffeur")
+    log_audit_event("Dossier chauffeur envoyé", user_id, "inscription_staging_demo" if activate_staging_demo else ("inscription_staging" if is_staging_submit else ("inscription" if first_time else "renvoi après correction")), "Chauffeur")
     return get_application(user_id)
 
 
@@ -423,14 +595,20 @@ def admin_dossier(driver_id: str) -> dict | None:
     for d in dossier.get("docs", []):
         f = d.get("file") or {}
         docs.append({**{k: d.get(k) for k in ("id", "name", "required", "dated", "submitted", "status", "expires", "reason", "version", "date")},
-                     "has_file": bool(f), "content_type": f.get("content_type"), "size_kb": round(f.get("size", 0) / 1024) if f else None,
+                     "has_file": bool(f), "provisional": bool(d.get("provisional")), "provisional_label": d.get("provisional_label") or "",
+                     "content_type": f.get("content_type"), "size_kb": round(f.get("size", 0) / 1024) if f else None,
                      "is_image": (f.get("content_type") or "").startswith("image/"), "history": d.get("history", []),
                      "dated": _is_dated(d), "expired": bool(_is_dated(d) and d.get("expires") and str(d["expires"]) < _now().strftime("%Y-%m-%d"))})
     return {
         "driver_id": driver_id,
         "is_real_account": profile is not None,
+        "is_staging_test": bool((user or {}).get("is_staging_test") or (profile or {}).get("is_staging_test") or dossier.get("is_staging_test")),
+        "is_staging_demo": bool((user or {}).get("is_staging_demo") or (profile or {}).get("is_staging_demo") or dossier.get("is_staging_demo")),
+        "staging_demo_access": bool((profile or {}).get("staging_demo_access")),
+        "provisional_dossier": bool((profile or {}).get("provisional_dossier") or dossier.get("provisional_dossier")),
+        "provisional_photo": bool((profile or {}).get("provisional_photo")),
         "name": dossier.get("name") or (profile or {}).get("display_name") or driver_id,
-        "email": (user or {}).get("email"),
+        "email": (user or {}).get("email") or dossier.get("email") or (profile or {}).get("personal_email"),
         "auth_provider": (user or {}).get("auth_provider", "phone"),
         "picture_url": (user or {}).get("picture_url"),
         "phone": (user or {}).get("phone") or dossier.get("phone"),
