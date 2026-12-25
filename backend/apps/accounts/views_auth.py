@@ -134,9 +134,11 @@ class SessionView(APIView):
         from persistence.repositories.accounts_repo import (
             create_passenger,
             create_phone_driver,
+            ensure_auth_indexes,
             get_db,
             _utc_now,
         )
+        from pymongo.errors import DuplicateKeyError
         from persistence.repositories.driver_application_repo import init_driver_dossier
 
         if not is_staging_otp_active():
@@ -190,7 +192,6 @@ class SessionView(APIView):
         record_attempt("auth_session_phone", normalized_phone, 300)
 
         raw_role = str(request.data.get("role") or "").strip().lower()
-        explicit_role_requested = bool(raw_role)
         if raw_role in ("driver", "chauffeur"):
             target_role = "driver"
         elif raw_role in ("passenger", "passager", ""):
@@ -201,38 +202,27 @@ class SessionView(APIView):
                 status=400,
             )
 
-        user = find_user_by_phone(normalized_phone)
+        ensure_auth_indexes()
+
+        # Protection absolue des comptes réels : aucun contournement possible sur un compte non-staging.
+        real_account = get_db().users.find_one(
+            {"phone": normalized_phone, "is_staging_test": {"$ne": True}}
+        )
+        if real_account is not None:
+            return Response(
+                {
+                    "error": "STAGING_REAL_ACCOUNT_FORBIDDEN",
+                    "message": "Ce numéro appartient à un compte réel et ne peut pas utiliser le mode OTP simulé.",
+                    "detail": {},
+                },
+                status=403,
+            )
+
+        # Un même numéro de démonstration staging peut ouvrir un compte Passager ET un compte Chauffeur
+        # distincts (index unique (phone, role), comme pour Google OAuth), chacun avec son rôle verrouillé.
+        user = find_user_by_phone(normalized_phone, role=target_role)
         created = False
-        if user is not None:
-            # Protection absolue des comptes réels : aucun contournement possible sur un compte non-staging.
-            if not user.get("is_staging_test"):
-                return Response(
-                    {
-                        "error": "STAGING_REAL_ACCOUNT_FORBIDDEN",
-                        "message": "Ce numéro appartient à un compte réel et ne peut pas utiliser le mode OTP simulé.",
-                        "detail": {},
-                    },
-                    status=403,
-                )
-            # Protection stricte des rôles : ne JAMAIS modifier automatiquement le rôle d'un compte existant.
-            if explicit_role_requested and user.get("role") != target_role:
-                existing_label = "chauffeur" if user.get("role") == "driver" else "passager"
-                requested_label = "chauffeur" if target_role == "driver" else "passager"
-                return Response(
-                    {
-                        "error": "ROLE_CONFLICT",
-                        "message": (
-                            f"Ce numéro de test est déjà enregistré en tant que {existing_label}. "
-                            f"Impossible de basculer automatiquement vers {requested_label}."
-                        ),
-                        "detail": {
-                            "existing_role": user.get("role"),
-                            "requested_role": target_role,
-                        },
-                    },
-                    status=409,
-                )
-        else:
+        if user is None:
             if target_role == "driver":
                 user, created = create_phone_driver(
                     phone=normalized_phone,
@@ -256,16 +246,20 @@ class SessionView(APIView):
                             {"$set": {"phone": normalized_phone, "updated_at": _utc_now()}},
                         )
             else:
-                user = create_passenger(
-                    phone=normalized_phone,
-                    first_name="Passager",
-                    consents={"terms": True},
-                    auth_provider="staging_otp",
-                    is_staging_test=True,
-                    is_staging_demo=True,
-                    role_locked=True,
-                )
-                created = True
+                try:
+                    user = create_passenger(
+                        phone=normalized_phone,
+                        first_name="Passager",
+                        consents={"terms": True},
+                        auth_provider="staging_otp",
+                        is_staging_test=True,
+                        is_staging_demo=True,
+                        role_locked=True,
+                    )
+                    created = True
+                except DuplicateKeyError:
+                    user = find_user_by_phone(normalized_phone, role="passenger")
+                    created = False
 
         if user.get("status") in ("suspended", "deleted"):
             return Response(

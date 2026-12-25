@@ -20,10 +20,13 @@ def _str(oid) -> str:
 
 
 # ── Users ──────────────────────────────────────────────────────────────────────
-def find_user_by_phone(phone: str) -> dict | None:
+def find_user_by_phone(phone: str, role: str | None = None) -> dict | None:
     if not isinstance(phone, str) or not phone:
         return None
-    return get_db().users.find_one({"phone": phone})
+    query = {"phone": phone}
+    if role:
+        query["role"] = role
+    return get_db().users.find_one(query)
 
 
 def create_user(phone: str, role: str = "passenger", name: str = "Utilisateur") -> dict:
@@ -77,18 +80,19 @@ _auth_indexes_ready = False
 
 
 def ensure_auth_indexes() -> None:
-    """Un seul compte par e-mail Google ET par rôle, un seul par identifiant Google ET par rôle (index uniques partiels : n'affectent pas
-    les comptes sans e-mail). Un même Gmail peut donc avoir un compte Passager et un compte Chauffeur distincts, sans doublon par rôle."""
+    """Un seul compte par identifiant (e-mail Google, google_sub ou téléphone) ET par rôle (index uniques partiels).
+    Un même Gmail ou un même numéro de démonstration peut donc avoir un compte Passager et un compte Chauffeur distincts, sans doublon par rôle."""
     global _auth_indexes_ready
     if _auth_indexes_ready:
         return
     users = get_db().users
-    # Anciens index (un seul compte par e-mail, tous rôles confondus) : remplacés.
-    for old in ("users_email_unique", "users_google_sub_unique"):
+    # Anciens index (un seul compte tous rôles confondus) : remplacés de façon non destructive.
+    for old in ("users_email_unique", "users_google_sub_unique", "users_phone_unique"):
         try:
             users.drop_index(old)
         except Exception as exc:
             _logger.debug("Ancien index %s déjà absent ou ignoré : %s", old, exc)
+    users.create_index([("phone", 1), ("role", 1)], unique=True, partialFilterExpression={"phone": {"$type": "string"}}, name="users_phone_role_unique")
     users.create_index([("email_normalized", 1), ("role", 1)], unique=True, partialFilterExpression={"email_normalized": {"$type": "string"}}, name="users_email_role_unique")
     users.create_index([("google_sub", 1), ("role", 1)], unique=True, partialFilterExpression={"google_sub": {"$type": "string"}}, name="users_google_sub_role_unique")
     _auth_indexes_ready = True
@@ -201,7 +205,7 @@ def create_phone_driver(
     """
     from pymongo.errors import DuplicateKeyError
 
-    existing = find_user_by_phone(phone)
+    existing = find_user_by_phone(phone, role="driver")
     if existing:
         return existing, False
 
@@ -226,7 +230,7 @@ def create_phone_driver(
     try:
         result = get_db().users.insert_one(doc)
     except DuplicateKeyError:
-        existing = find_user_by_phone(phone)
+        existing = find_user_by_phone(phone, role="driver")
         if existing:
             return existing, False
         raise

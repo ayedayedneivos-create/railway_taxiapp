@@ -323,16 +323,36 @@ class StagingModeCompleteTests(SimpleTestCase):
             r_me_prod = self.client.get("/api/v1/me", HTTP_AUTHORIZATION=f"Bearer {demo_token}")
             self.assertEqual(r_me_prod.status_code, 401)
 
-        # 3. Conflit de rôle : le compte existe en passenger -> demander driver retourne 409 ROLE_CONFLICT sans modifier le rôle
-        r_conflict = self.client.post(
+        # 3. Même numéro (+21628254235) et même code (123456) autorisés séparément pour Passager ET Chauffeur
+        # (deux comptes distincts avec rôles verrouillés, sans jamais modifier le rôle du compte Passager).
+        passenger_id = stg_resp.json()["user"]["id"]
+        r_driver = self.client.post(
             "/api/v1/auth/session",
             {"auth_mode": "staging_otp", "phone": DEMO_PHONE, "otp_code": DEMO_OTP, "role": "driver"},
             format="json",
         )
-        self.assertEqual(r_conflict.status_code, 409)
-        self.assertEqual(r_conflict.json()["error"], "ROLE_CONFLICT")
-        self.assertEqual(r_conflict.json()["detail"]["existing_role"], "passenger")
-        self.assertEqual(self.db.users.find_one({"phone": DEMO_PHONE})["role"], "passenger")
+        self.assertEqual(r_driver.status_code, 200)
+        driver_data = r_driver.json()
+        self.assertEqual(driver_data["user"]["role"], "driver")
+        self.assertNotEqual(driver_data["user"]["id"], passenger_id)
+        self.assertEqual(self.db.users.count_documents({"phone": DEMO_PHONE}), 2)
+        self.assertEqual(
+            self.db.users.find_one({"phone": DEMO_PHONE, "role": "passenger"})["role"],
+            "passenger",
+        )
+        self.assertEqual(
+            self.db.users.find_one({"phone": DEMO_PHONE, "role": "driver"})["role"],
+            "driver",
+        )
+        # Reconnexion Passager retrouve le même compte Passager sans doublon
+        r_pass_again = self.client.post(
+            "/api/v1/auth/session",
+            {"auth_mode": "staging_otp", "phone": DEMO_PHONE, "otp_code": DEMO_OTP, "role": "passenger"},
+            format="json",
+        )
+        self.assertEqual(r_pass_again.status_code, 200)
+        self.assertFalse(r_pass_again.json()["created"])
+        self.assertEqual(r_pass_again.json()["user"]["id"], passenger_id)
 
         # 4. Compte RÉEL préexistant (is_staging_test=False) : contournement REFUSÉ (403)
         self.db.users.delete_many({"phone": DEMO_PHONE})

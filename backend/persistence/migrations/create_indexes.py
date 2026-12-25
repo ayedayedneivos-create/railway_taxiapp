@@ -71,9 +71,14 @@ def create_indexes(db, dry_run: bool = False, strict: bool = False):
             results.append(f"ERR {collection_name}: {name} — {exc}")
 
     # ── users ──────────────────────────────────────────────────────────────────
-    # Téléphone unique parmi les comptes qui en ont un (les comptes Google n'ont pas forcément de téléphone).
-    idx("users", [("phone", ASCENDING)],
-        unique=True, partialFilterExpression={"phone": {"$type": "string"}}, name="users_phone_unique")
+    # Un seul compte par téléphone ET par rôle (ex. même numéro de démo staging ou téléphone ayant un profil Passager et Chauffeur distincts).
+    if not dry_run:
+        try:
+            db["users"].drop_index("users_phone_unique")
+        except OperationFailure:
+            pass
+    idx("users", [("phone", ASCENDING), ("role", ASCENDING)],
+        unique=True, partialFilterExpression={"phone": {"$type": "string"}}, name="users_phone_role_unique")
     # Un seul compte par e-mail Google ET par rôle, et par identifiant Google ET par rôle (un même Gmail : un compte Passager + un compte Chauffeur).
     if not dry_run:
         for old in ("users_email_unique", "users_google_sub_unique"):
