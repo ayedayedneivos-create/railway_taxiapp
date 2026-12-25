@@ -17,6 +17,18 @@ class GeoProviderDenied(TaxiMException):
     error_code = "geo_provider_denied"
 
 
+class GeoProviderUnavailable(GeoProviderDenied):
+    """Panne temporaire fournisseur (HTTP 5xx, réseau, DNS) : distincte d'un refus d'authentification 401/403."""
+    http_status = 503
+    error_code = "geo_provider_unavailable"
+
+
+class GeoInvalidResponse(GeoProviderDenied):
+    """Réponse fournisseur malformée (JSON invalide ou structure inattendue)."""
+    http_status = 502
+    error_code = "geo_invalid_response"
+
+
 class GeoTimeout(TaxiMException):
     http_status = 504
     error_code = "geo_timeout"

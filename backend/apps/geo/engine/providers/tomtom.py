@@ -7,6 +7,7 @@
 - La position GPS contextualise la recherche (biais, rayon) sans la restreindre.
 """
 import logging
+import random
 import time
 
 import requests
@@ -16,7 +17,14 @@ from django.conf import settings
 from apps.geo.engine.config import cfg, provider_flag, region_codes
 from apps.geo.engine.models import Candidate, SearchQuery, valid_coords
 from apps.geo.engine.providers.base import Provider
-from apps.geo.errors import GeoNotConfigured, GeoProviderDenied, GeoQuotaExceeded, GeoTimeout
+from apps.geo.errors import (
+    GeoInvalidResponse,
+    GeoNotConfigured,
+    GeoProviderDenied,
+    GeoProviderUnavailable,
+    GeoQuotaExceeded,
+    GeoTimeout,
+)
 from apps.geo.services.google_http import GeoBadRequest
 
 logger = logging.getLogger(__name__)
@@ -43,20 +51,25 @@ class TomTomProvider(Provider):
 
     def _idx_set(self, q: SearchQuery) -> str:
         it = q.intent
+        q_type = getattr(it, "query_type", "ambiguous")
         if getattr(it, "category", None) or getattr(it, "brands", None):
             return "POI"
-        if getattr(it, "street", False):
+        if q_type in ("business", "poi"):
+            return "POI,Geo,Addr"
+        if getattr(it, "street", False) or q_type in ("street", "address"):
             return "Str,Xstr,Addr,PAD,POI"
         return "POI,Geo,Addr,Str,PAD,Xstr"
 
-    def _request(self, q: SearchQuery, timeout: float) -> dict:
+    def _request(self, q: SearchQuery, timeout: float, endpoint: str = "search") -> dict:
         key = getattr(settings, "TOMTOM_API_KEY", "")
         if not key:
             raise GeoNotConfigured("Clé TomTom absente.")
         params = {
             "key": key, "limit": 15, "language": LANGS.get(q.lang, "fr-FR"),
-            "typeahead": "true", "idxSet": self._idx_set(q),
+            "typeahead": "true",
         }
+        if endpoint == "search":
+            params["idxSet"] = self._idx_set(q)
         explicit_country = getattr(q.intent, "explicit_country", None)
         if q.country == "*":
             pass
@@ -70,7 +83,7 @@ class TomTomProvider(Provider):
             # lat/lon SANS radius : biais de proximité TomTom (favorise la zone locale sans bloquer les destinations lointaines)
             params.update(lat=f"{q.lat:.6f}", lon=f"{q.lon:.6f}")
         query_text = q.provider_text or q.text
-        url = f"{settings.TOMTOM_BASE_URL}/search/2/search/{requests.utils.quote(query_text, safe='')}.json"
+        url = f"{settings.TOMTOM_BASE_URL}/search/2/{endpoint}/{requests.utils.quote(query_text, safe='')}.json"
         http_get = _SESSION.get if requests.get is _ORIG_GET else requests.get
         deadline = time.monotonic() + timeout
         for attempt in (1, 2):
@@ -84,16 +97,19 @@ class TomTomProvider(Provider):
                 raise GeoTimeout("TomTom n'a pas répondu à temps.")
             except requests.RequestException:
                 logger.warning("tomtom: erreur réseau (détails masqués)")
-                raise GeoProviderDenied("Service TomTom indisponible.")
+                raise GeoProviderUnavailable("Service TomTom temporairement indisponible.")
             if resp.status_code >= 500 and attempt == 1 and deadline - time.monotonic() > 2.0:
-                time.sleep(0.2)
+                time.sleep(0.2 + random.uniform(0.0, 0.15))
                 continue
             break
         if resp.status_code == 200:
             try:
-                return resp.json()
+                data = resp.json()
             except ValueError:
-                raise GeoProviderDenied("Réponse TomTom illisible.")
+                raise GeoInvalidResponse("Réponse TomTom illisible.")
+            if not isinstance(data, dict):
+                raise GeoInvalidResponse("Structure de réponse TomTom invalide.")
+            return data
         tracking = resp.headers.get("Tracking-ID", "")
         logger.warning("tomtom: HTTP %s (Tracking-ID %s)", resp.status_code, tracking)
         if resp.status_code == 429:
@@ -102,12 +118,25 @@ class TomTomProvider(Provider):
             raise GeoProviderDenied("Requête refusée par TomTom (clé invalide ou non autorisée).")
         if resp.status_code == 400:
             raise GeoBadRequest("Requête TomTom invalide.")
-        raise GeoProviderDenied("Erreur du service TomTom.")
+        if resp.status_code == 404 or resp.status_code >= 500:
+            raise GeoProviderUnavailable(f"Service TomTom temporairement indisponible (HTTP {resp.status_code}).")
+        raise GeoProviderUnavailable("Erreur du service TomTom.")
 
     def search(self, q: SearchQuery):
         timeout = cfg()["timeouts"]["tomtom"]
-        data = self._request(q, timeout)
-        return parse_results(data.get("results") or [])
+        t0 = time.monotonic()
+        data = self._request(q, timeout, endpoint="search")
+        results = parse_results(data.get("results") or [])
+        # Si fuzzy search ne retourne rien pour une recherche d'établissement/entreprise, tenter poiSearch dans le budget restant.
+        remaining = timeout - (time.monotonic() - t0)
+        q_type = getattr(q.intent, "query_type", "ambiguous")
+        if not results and remaining >= 1.8 and bool(q.intent.core_tokens) and q_type in ("business", "poi", "landmark"):
+            try:
+                poi_data = self._request(q, remaining, endpoint="poiSearch")
+                results = parse_results(poi_data.get("results") or [])
+            except Exception:
+                pass
+        return results
 
     def _request_nearby(self, lat: float, lon: float, radius_m: float, *, limit: int, lang: str, timeout: float) -> dict:
         key = getattr(settings, "TOMTOM_API_KEY", "")
@@ -134,16 +163,19 @@ class TomTomProvider(Provider):
                 raise GeoTimeout("TomTom n'a pas répondu à temps.")
             except requests.RequestException:
                 logger.warning("tomtom nearby: erreur réseau (détails masqués)")
-                raise GeoProviderDenied("Service TomTom indisponible.")
+                raise GeoProviderUnavailable("Service TomTom temporairement indisponible.")
             if resp.status_code >= 500 and attempt == 1 and deadline - time.monotonic() > 1.5:
-                time.sleep(0.2)
+                time.sleep(0.2 + random.uniform(0.0, 0.15))
                 continue
             break
         if resp.status_code == 200:
             try:
-                return resp.json()
+                data = resp.json()
             except ValueError:
-                raise GeoProviderDenied("Réponse TomTom illisible.")
+                raise GeoInvalidResponse("Réponse TomTom illisible.")
+            if not isinstance(data, dict):
+                raise GeoInvalidResponse("Structure de réponse TomTom invalide.")
+            return data
         tracking = resp.headers.get("Tracking-ID", "")
         logger.warning("tomtom nearby: HTTP %s (Tracking-ID %s)", resp.status_code, tracking)
         if resp.status_code == 429:
@@ -152,7 +184,9 @@ class TomTomProvider(Provider):
             raise GeoProviderDenied("Requête refusée par TomTom (clé invalide ou non autorisée).")
         if resp.status_code == 400:
             raise GeoBadRequest("Requête TomTom invalide.")
-        raise GeoProviderDenied("Erreur du service TomTom.")
+        if resp.status_code == 404 or resp.status_code >= 500:
+            raise GeoProviderUnavailable(f"Service TomTom temporairement indisponible (HTTP {resp.status_code}).")
+        raise GeoProviderUnavailable("Erreur du service TomTom.")
 
     def nearby(self, lat: float, lon: float, radius_m: float, *, limit: int = 15, lang: str = "fr"):
         timeout = cfg()["timeouts"]["tomtom"]

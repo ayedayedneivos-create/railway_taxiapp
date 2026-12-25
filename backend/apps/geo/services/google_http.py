@@ -1,11 +1,19 @@
 """Client HTTP commun Places (New) / Routes : clé dans l'EN-TÊTE (jamais dans l'URL), délais, 1 nouvelle tentative,
 traduction des erreurs Google, journaux sans clé."""
 import logging
+import random
 import time
 import requests
 from requests.adapters import HTTPAdapter
 from django.conf import settings
-from apps.geo.errors import GeoNotConfigured, GeoQuotaExceeded, GeoProviderDenied, GeoTimeout
+from apps.geo.errors import (
+    GeoInvalidResponse,
+    GeoNotConfigured,
+    GeoProviderDenied,
+    GeoProviderUnavailable,
+    GeoQuotaExceeded,
+    GeoTimeout,
+)
 from domain.exceptions import TaxiMException
 
 logger = logging.getLogger(__name__)
@@ -41,23 +49,29 @@ def call_google(method: str, url: str, *, field_mask: str, json_body=None, param
         try:
             resp = http_call(method, url, headers=headers, json=json_body, params=params, timeout=timeout)
             if resp.status_code >= 500 and attempt < attempts:
-                time.sleep(0.3)
+                time.sleep(0.25 * attempt + random.uniform(0.0, 0.15))
                 continue
             break
         except requests.Timeout:
             if attempt >= attempts:
                 raise GeoTimeout("Google n'a pas répondu à temps.")
-            time.sleep(0.3)
+            time.sleep(0.25 * attempt + random.uniform(0.0, 0.15))
         except requests.RequestException:
             logger.warning("google_http: erreur réseau (détails masqués)")
-            raise GeoProviderDenied("Service Google indisponible.")
+            if attempt >= attempts:
+                raise GeoProviderUnavailable("Service Google temporairement indisponible.")
+            time.sleep(0.25 * attempt + random.uniform(0.0, 0.15))
     if resp.status_code == 200:
         try:
-            return resp.json()
+            data = resp.json()
         except ValueError:
-            raise GeoProviderDenied("Réponse Google illisible.")
+            raise GeoInvalidResponse("Réponse Google illisible.")
+        if not isinstance(data, dict):
+            raise GeoInvalidResponse("Structure de réponse Google invalide.")
+        return data
     try:
-        err = (resp.json() or {}).get("error", {})
+        raw_err = resp.json()
+        err = raw_err.get("error", {}) if isinstance(raw_err, dict) else {}
     except ValueError:
         err = {}
     status, message = err.get("status", ""), _safe(err.get("message", ""), key)
@@ -68,4 +82,6 @@ def call_google(method: str, url: str, *, field_mask: str, json_body=None, param
         raise GeoProviderDenied("Requête refusée par Google (clé, API ou facturation non autorisée).")
     if resp.status_code == 400:
         raise GeoBadRequest("Requête invalide.")
-    raise GeoProviderDenied("Erreur du service Google.")
+    if resp.status_code == 404 or resp.status_code >= 500:
+        raise GeoProviderUnavailable(f"Service Google temporairement indisponible (HTTP {resp.status_code}).")
+    raise GeoProviderUnavailable("Erreur du service Google.")

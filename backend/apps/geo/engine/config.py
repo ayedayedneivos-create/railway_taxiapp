@@ -11,9 +11,9 @@ PROVIDERS = ("internal", "overture", "google", "tomtom", "osm")
 
 DEFAULTS = {
     # Délai maximal PAR source (secondes) et budget global unique sur R1+R2+R3 (PERF-14).
-    "timeouts": {"google": 4.0, "tomtom": 4.0, "osm": 3.5, "overture": 1.2, "internal": 1.0},
-    "deadline_s": 9.0,          # attente maximale globale de la recherche (inférieure au timeout mobile de 15 s)
-    "soft_wait_s": 1.2,         # une fois la base locale + une source externe AVEC résultats prêtes, attente bornée des retardataires
+    "timeouts": {"google": 5.5, "tomtom": 5.0, "osm": 4.5, "overture": 1.2, "internal": 1.0},
+    "deadline_s": 9.5,          # attente maximale globale de la recherche (inférieure au timeout mobile de 15 s)
+    "soft_wait_s": 1.8,         # une fois la base locale + une source externe AVEC résultats pertinents prêtes, attente bornée des retardataires
     "max_workers": 12,          # fils d'exécution partagés (limite globale de concurrence)
     "max_concurrent": {"google": 4, "tomtom": 4, "osm": 2, "overture": 4, "internal": 6},   # appels simultanés par source
     "results_limit": 10,
@@ -43,7 +43,8 @@ DEFAULTS = {
         "explicit_locality_distance_factor": 0.25,   # localité saisie reconnue : le poids du GPS est divisé par 4
         "distance_half_km": 10.0,    # distance à laquelle le score de proximité vaut 0,5 (discriminant local → régional → national)
         "source_prior": {"internal": 0.90, "google": 0.75, "tomtom": 0.75, "overture": 0.75, "osm": 0.75},
-        "min_text_score": 0.18,      # en dessous, le résultat n'est pas retenu (bruit de recherche floue)
+        "min_text_score": 0.32,      # en dessous, le résultat n'est pas retenu (élimine les faux positifs faibles ex. Espace pour Esprim)
+        "exact_match_bonus": 0.14,   # avantage explicite d'une correspondance exacte sur un simple rapprochement flou plus proche
     },
     "dedup": {
         "merge_distance_m": 250.0,

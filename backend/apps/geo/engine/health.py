@@ -13,7 +13,15 @@ import time
 from datetime import datetime, timezone
 
 from apps.geo.engine.config import cfg, PROVIDERS
-from apps.geo.errors import GeoQuotaExceeded, GeoProviderDenied, GeoNotConfigured, GeoTimeout
+from apps.geo.errors import (
+    GeoInvalidResponse,
+    GeoNotConfigured,
+    GeoProviderDenied,
+    GeoProviderUnavailable,
+    GeoQuotaExceeded,
+    GeoTimeout,
+)
+from apps.geo.services.google_http import GeoBadRequest
 
 logger = logging.getLogger(__name__)
 _lock = threading.RLock()
@@ -34,12 +42,18 @@ class ProviderSkipped(Exception):
 def error_kind(exc) -> str:
     if isinstance(exc, GeoQuotaExceeded):
         return "quota"
+    if isinstance(exc, GeoTimeout):
+        return "timeout"
+    if isinstance(exc, GeoInvalidResponse):
+        return "invalid_response"
+    if isinstance(exc, GeoProviderUnavailable):
+        return "unavailable"
+    if isinstance(exc, GeoBadRequest):
+        return "bad_request"
     if isinstance(exc, GeoProviderDenied):
         return "denied"
     if isinstance(exc, GeoNotConfigured):
         return "not_configured"
-    if isinstance(exc, GeoTimeout):
-        return "timeout"
     return "error"
 
 
@@ -145,13 +159,20 @@ def record_failure(provider: str, exc: Exception, ms: float):
         if kind == "quota":
             st["quota_errors"] += 1
         _bump_daily(provider)
-        st["consecutive_failures"] += 1
         st["half_open"] = False
-        cooldown = {"quota": c["quota_cooldown_s"], "denied": c["denied_cooldown_s"],
-                    "not_configured": c["denied_cooldown_s"]}.get(kind, c["cooldown_s"])
-        if kind in ("quota", "denied", "not_configured") or st["consecutive_failures"] >= c["failures"]:
-            st["open_until"] = time.monotonic() + cooldown
-            logger.warning("maps_engine: source %s écartée %ds (%s)", provider, cooldown, kind)
+        # Un HTTP 400 (bad_request) dépend de la requête et ne doit jamais ouvrir le disjoncteur global de la source.
+        if kind == "bad_request":
+            pass
+        else:
+            st["consecutive_failures"] += 1
+            cooldown = {
+                "quota": c["quota_cooldown_s"],
+                "denied": c["denied_cooldown_s"],
+                "not_configured": c["denied_cooldown_s"],
+            }.get(kind, c["cooldown_s"])
+            if kind in ("quota", "denied", "not_configured") or st["consecutive_failures"] >= c["failures"]:
+                st["open_until"] = time.monotonic() + cooldown
+                logger.warning("maps_engine: source %s écartée %ds (%s)", provider, cooldown, kind)
     _persist(provider, {"calls": 1, "errors": 1, "quota_errors": 1 if kind == "quota" else 0, "total_ms": int(ms),
                         "cost_usd": cfg()["cost_per_call_usd"].get(provider, 0.0)})
 

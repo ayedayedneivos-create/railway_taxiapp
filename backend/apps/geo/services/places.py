@@ -113,6 +113,7 @@ def autocomplete(q, lat=None, lon=None, session=None, region_codes=None, *, atte
     if regions:
         base["includedRegionCodes"] = regions
     t_start = time.monotonic()
+    local_failed = False
     out = _predictions(base, lat, lon, session, local_only=False, attempts=attempts, timeout=timeout)
     if has_pos:
         local_ids = set()
@@ -129,13 +130,70 @@ def autocomplete(q, lat=None, lon=None, session=None, region_codes=None, *, atte
             except TaxiMException:
                 logger.warning("places.autocomplete: requête locale indisponible, résultats de la recherche nationale conservés")
                 local = []
+                local_failed = True
             local_ids = {s["place_id"] for s in local}
             known = {s["place_id"] for s in out}
             out = out + [s for s in local if s["place_id"] not in known]
         out = _rank_by_proximity(out, local_ids)
     result = {"suggestions": out, "provider": "google"}
-    # Une réponse vide n'est gardée en cache que brièvement (30 s) pour ne pas masquer une reprise ou une saisie complémentaire.
-    cache.set(ck, result, 600 if out else 30)
+    # Ne jamais empoisonner le cache si la requête locale complémentaire a échoué sans résultat ; TTL court (30 s) sur réponse vide saine.
+    if out:
+        cache.set(ck, result, 600)
+    elif not local_failed:
+        cache.set(ck, result, 30)
+    return result
+
+
+def search_text(q, lat=None, lon=None, region_codes=None, *, attempts=1, timeout=None, limit=8):
+    """Recherche textuelle Google Places (New) (`places:searchText`) dédiée aux entreprises, usines et POI nommés.
+
+    Complète `autocomplete` lorsqu'un nom d'établissement ou d'entreprise (ex. « Linpack », « ESPRIM », clinique, société)
+    est absent ou incomplet en autocomplétion, en renvoyant directement coordonnées, adresse formatée et types réels.
+    """
+    has_pos = lat is not None and lon is not None
+    pos_key = f"{lat:.3f}:{lon:.3f}" if has_pos else "none"
+    regions = ["tn"] if region_codes is None else [r.lower() for r in region_codes if r and r != "*"]
+    reg_suffix = "" if region_codes is None else f":{','.join(regions) or 'all'}"
+    lang_code = "ar" if _ARABIC_RE.search(q or "") else "fr"
+    q_hash = hashlib.sha1((q or "").strip().lower().encode("utf-8")).hexdigest()[:16]
+    ck = f"geo:st:{q_hash}:{pos_key}:{lang_code}{reg_suffix}"
+    hit = cache.get(ck)
+    if hit is not None:
+        return hit
+
+    body = {
+        "textQuery": q,
+        "languageCode": lang_code,
+        "maxResultCount": max(1, min(10, int(limit or 8))),
+    }
+    if len(regions) == 1:
+        body["regionCode"] = regions[0].upper()
+    if has_pos:
+        body["locationBias"] = {
+            "circle": {"center": {"latitude": float(lat), "longitude": float(lon)}, "radius": float(BIAS_RADIUS_M)}
+        }
+
+    data = call_google(
+        "POST",
+        f"{BASE}/places:searchText",
+        json_body=body,
+        field_mask="places.id,places.displayName,places.formattedAddress,places.location,places.types,places.primaryType",
+        attempts=attempts,
+        timeout=timeout,
+    )
+    items = []
+    for p in data.get("places", []):
+        if not isinstance(p, dict) or not p.get("id"):
+            continue
+        item = _place(p, lat, lon)
+        if not item.get("name"):
+            continue
+        item["types"] = list(p.get("types") or [])
+        item["primary_type"] = p.get("primaryType")
+        items.append(item)
+    result = {"places": items, "provider": "google"}
+    if items:
+        cache.set(ck, result, 600)
     return result
 
 

@@ -17,9 +17,16 @@ import time
 from apps.geo.engine import cache, dedup, health, lexicon, ranking, store, text as T
 from apps.geo.engine.config import cfg, region_codes
 from apps.geo.engine.health import ProviderSkipped
-from apps.geo.engine.models import SearchQuery
+from apps.geo.engine.models import SearchQuery, valid_coords
 from apps.geo.engine.providers import get_providers
-from apps.geo.errors import GeoNotConfigured, GeoProviderDenied, GeoQuotaExceeded, GeoTimeout
+from apps.geo.errors import (
+    GeoInvalidResponse,
+    GeoNotConfigured,
+    GeoProviderDenied,
+    GeoProviderUnavailable,
+    GeoQuotaExceeded,
+    GeoTimeout,
+)
 from domain.exceptions import TaxiMException
 
 logger = logging.getLogger(__name__)
@@ -48,13 +55,39 @@ def _get_semaphore(provider_name: str, limit: int) -> threading.Semaphore:
         return sem
 
 
+def _outcome_for(status: str, reason: str = None, count: int = 0) -> str:
+    """Distingue explicitement succès avec résultats, succès vide, timeout, quota, auth, panne et réponse invalide."""
+    if status == "ok":
+        return "ok_results" if count > 0 else "ok_empty"
+    if status == "disabled":
+        return "disabled"
+    if status == "skipped":
+        if reason and "circuit_open:" in reason:
+            sub = reason.split(":", 1)[1]
+            return _outcome_for("error", sub, 0)
+        if reason == "daily_limit":
+            return "rate_limited"
+        return "skipped"
+    if status == "timeout" or reason in ("timeout", "deadline", "soft_deadline"):
+        return "timeout"
+    if reason in ("quota", "daily_limit"):
+        return "rate_limited"
+    if reason in ("denied", "not_configured", "no_key"):
+        return "auth_error"
+    if reason == "invalid_response":
+        return "invalid_response"
+    if reason == "bad_request":
+        return "bad_request"
+    return "unavailable"
+
+
 def _run_provider(provider, q: SearchQuery, c: dict):
     """Exécute un connecteur avec sémaphore de concurrence, cache optionnel et mise à jour santé/métriques."""
     name = provider.name
     sem = _get_semaphore(name, c["max_concurrent"].get(name, 4))
     if not sem.acquire(timeout=0.5):
         health.record_skip(name)
-        return [], {"status": "skipped", "reason": "concurrency_limit", "cached": False, "ms": 0}, None
+        return [], {"status": "skipped", "outcome": "skipped", "reason": "concurrency_limit", "cached": False, "ms": 0}, None
 
     t0 = time.monotonic()
     try:
@@ -86,13 +119,14 @@ def _run_provider(provider, q: SearchQuery, c: dict):
             items = fetch()
 
         ms = round((time.monotonic() - t0) * 1000)
-        return items, {"status": "ok", "count": len(items), "cached": not called[0], "ms": ms}, None
+        return items, {"status": "ok", "outcome": _outcome_for("ok", count=len(items)), "count": len(items), "cached": not called[0], "ms": ms}, None
     except ProviderSkipped as sk:
         ms = round((time.monotonic() - t0) * 1000)
-        return [], {"status": "skipped", "reason": sk.reason, "cached": False, "ms": ms}, None
+        return [], {"status": "skipped", "outcome": _outcome_for("skipped", sk.reason), "reason": sk.reason, "cached": False, "ms": ms}, None
     except Exception as exc:
         ms = round((time.monotonic() - t0) * 1000)
-        return [], {"status": "error", "reason": health.error_kind(exc), "cached": False, "ms": ms}, exc
+        reason = health.error_kind(exc)
+        return [], {"status": "error", "outcome": _outcome_for("error", reason), "reason": reason, "cached": False, "ms": ms}, exc
     finally:
         sem.release()
 
@@ -104,6 +138,10 @@ def _error_from_reason(reason: str):
         return GeoQuotaExceeded("Limite de recherche atteinte sur les fournisseurs actifs.")
     if "timeout" in reason:
         return GeoTimeout("Les fournisseurs de recherche n'ont pas répondu à temps.")
+    if "unavailable" in reason:
+        return GeoProviderUnavailable("Les fournisseurs de recherche sont temporairement indisponibles.")
+    if "invalid_response" in reason:
+        return GeoInvalidResponse("Réponse invalide reçue des fournisseurs de recherche.")
     if "denied" in reason:
         return GeoProviderDenied("Accès refusé par les fournisseurs de recherche.")
     if "not_configured" in reason or "no_key" in reason:
@@ -114,7 +152,8 @@ def _error_from_reason(reason: str):
 _PROVIDER_LABELS = {"google": "Google Places", "tomtom": "TomTom", "osm": "OpenStreetMap", "overture": "Overture", "internal": "Base interne"}
 _REASON_LABELS = {
     "quota": "quota atteint", "daily_limit": "plafond journalier", "timeout": "délai dépassé", "deadline": "délai dépassé",
-    "denied": "accès refusé", "not_configured": "non configuré", "no_key": "clé absente", "error": "erreur technique",
+    "denied": "accès refusé", "unavailable": "service indisponible", "invalid_response": "réponse invalide",
+    "bad_request": "requête refusée", "not_configured": "non configuré", "no_key": "clé absente", "error": "erreur technique",
 }
 
 
@@ -194,6 +233,29 @@ def _post_process(q: SearchQuery, raw_candidates: list, merged: list, ranked: li
             store.record_demand(q.lat, q.lon, searches=1, unmatched=0 if ranked else 1)
     except Exception:
         logger.debug("maps_engine.search: post-traitement ignoré", exc_info=True)
+
+
+def _is_valid_candidate(cand) -> bool:
+    """Validation stricte avant exposition : nom non vide, coordonnées valides lorsqu'elles sont renseignées."""
+    if not cand or not isinstance(cand.name, str) or not cand.name.strip():
+        return False
+    if (cand.lat is None) != (cand.lon is None):
+        return False
+    if cand.lat is not None and not valid_coords(cand.lat, cand.lon):
+        return False
+    return True
+
+
+def _has_relevant_hit(items: list, q: SearchQuery) -> bool:
+    """Vrai si au moins un candidat d'une source externe correspond réellement à la saisie (évite qu'un bruit flou coupe Google/TomTom)."""
+    if not items:
+        return False
+    if not q.intent.core_tokens:
+        return True
+    for cand in items:
+        if T.text_score(q.norm, cand.name_norms(), q.skel) >= 0.75:
+            return True
+    return False
 
 
 def _refresh_distances(cands: list, q: SearchQuery) -> None:
@@ -279,11 +341,11 @@ def search(q_text: str, lat=None, lon=None, session=None, *, country=None, limit
     for p in active_list:
         ok, reason = p.enabled()
         if not ok:
-            providers_status[p.name] = {"status": "disabled", "reason": reason}
+            providers_status[p.name] = {"status": "disabled", "outcome": "disabled", "reason": reason}
             continue
         allowed, reason = health.allow(p.name)
         if not allowed:
-            providers_status[p.name] = {"status": "skipped", "reason": reason}
+            providers_status[p.name] = {"status": "skipped", "outcome": _outcome_for("skipped", reason), "reason": reason}
             if p.name in _EXTERNAL_PROVIDERS:
                 err = _error_from_reason(reason)
                 if err:
@@ -295,6 +357,7 @@ def search(q_text: str, lat=None, lon=None, session=None, *, country=None, limit
     sources_used = set()
     external_ok = 0
     external_with_results = 0
+    external_with_relevant_results = 0
 
     if to_run:
         pool = _get_executor(c["max_workers"])
@@ -323,27 +386,34 @@ def search(q_text: str, lat=None, lon=None, session=None, *, country=None, limit
                 try:
                     items, st, exc = fut.result()
                 except Exception as exc:
-                    items, st = [], {"status": "error", "reason": health.error_kind(exc), "cached": False, "ms": 0}
+                    reason = health.error_kind(exc)
+                    items, st = [], {"status": "error", "outcome": _outcome_for("error", reason), "reason": reason, "cached": False, "ms": 0}
+                valid_items = [cand for cand in items if _is_valid_candidate(cand)]
+                if len(valid_items) != len(items) and st.get("status") == "ok":
+                    st = {**st, "count": len(valid_items), "outcome": _outcome_for("ok", count=len(valid_items))}
                 providers_status[p.name] = st
                 if st.get("status") == "ok":
-                    if items:
-                        raw_candidates.extend(items)
+                    if valid_items:
+                        raw_candidates.extend(valid_items)
                         sources_used.add(p.name)
                     if p.name in _EXTERNAL_PROVIDERS:
                         external_ok += 1
-                        if items:
+                        if valid_items:
                             external_with_results += 1
+                            if _has_relevant_hit(valid_items, q):
+                                external_with_relevant_results += 1
                 elif exc is not None and p.name in _EXTERNAL_PROVIDERS:
                     external_errors.append(exc)
 
-            # Dès que les sources locales et au moins une source externe AVEC résultats ont répondu, borne l'attente des retardataires.
-            if soft_deadline is None and external_with_results >= 1 and local_done >= local_total:
+            # Dès que les sources locales et au moins une source externe AVEC résultats pertinents ont répondu,
+            # borne l'attente des retardataires sans jamais couper une source en vol à cause d'un bruit flou.
+            if soft_deadline is None and external_with_relevant_results >= 1 and local_done >= local_total:
                 soft_deadline = time.monotonic() + c["soft_wait_s"]
 
         cut_reason = "soft_deadline" if soft_deadline is not None and time.monotonic() < hard_deadline else "deadline"
         for fut in pending:
             p = futures[fut]
-            providers_status[p.name] = {"status": "timeout", "reason": cut_reason}
+            providers_status[p.name] = {"status": "timeout", "outcome": "timeout", "reason": cut_reason}
             if p.name in _EXTERNAL_PROVIDERS and cut_reason == "deadline":
                 external_errors.append(GeoTimeout(f"{p.name} a dépassé le délai global."))
 
@@ -444,6 +514,7 @@ def search(q_text: str, lat=None, lon=None, session=None, *, country=None, limit
             },
             "intent": {
                 "category": q.intent.category, "street": q.intent.street,
+                "query_type": getattr(q.intent, "query_type", "ambiguous"),
                 "core_tokens": list(q.intent.core_tokens), "brands": dict(q.intent.brands),
                 "subtypes": list(getattr(q.intent, "subtypes", ())),
                 "open_now": getattr(q.intent, "open_now", False),

@@ -95,6 +95,39 @@ CATEGORIES = {
         "tags": ("police", "gendarm"),
         "osm": ('"amenity"="police"',),
     },
+    "company": {
+        "words": _n([
+            "entreprise", "societe", "société", "usine", "fabrique", "manufacture", "zone industrielle",
+            "company", "factory", "industrial", "corporate", "office",
+            "شركة", "شركه", "مصنع", "معمل", "مؤسسة", "منطقة صناعية",
+        ]),
+        "tags": ("company", "corporate", "office", "industrial", "factory", "manufactur", "business", "works"),
+        "osm": ('"office"', '"industrial"', '"man_made"="works"'),
+    },
+    "shop": {
+        "words": _n(["magasin", "boutique", "commerce", "shop", "store", "متجر", "محل", "محلات"]),
+        "tags": ("shop", "store", "retail", "boutique", "commerce"),
+        "osm": ('"shop"',),
+    },
+    "public_service": {
+        "words": _n([
+            "mairie", "municipalite", "municipalité", "commune", "tribunal", "delegation", "délégation",
+            "administration", "recette des finances", "cnam", "cnss", "steg", "sonede",
+            "municipality", "city hall", "townhall", "court", "public service",
+            "بلدية", "معتمدية", "محكمة", "ادارة", "إدارة", "قباضة",
+        ]),
+        "tags": ("townhall", "government", "courthouse", "public", "municipality", "civic", "administration", "local_government_office"),
+        "osm": ('"amenity"~"^(townhall|courthouse|public_building)$"', '"office"="government"'),
+    },
+    "landmark": {
+        "words": _n([
+            "gare", "port", "marina", "stade", "musee", "musée", "ribat", "plage", "corniche", "parc",
+            "stadium", "museum", "beach", "harbor", "landmark", "monument",
+            "ميناء", "ملعب", "متحف", "رباط", "شاطئ", "كورنيش", "حديقة",
+        ]),
+        "tags": ("stadium", "museum", "marina", "harbour", "beach", "park", "attraction", "monument", "historic", "landmark", "station"),
+        "osm": ('"tourism"~"^(attraction|museum)$"', '"historic"', '"leisure"~"^(stadium|marina|park)$"'),
+    },
 }
 
 SUBTYPES = {
@@ -139,6 +172,10 @@ EXPLICIT_COUNTRIES = {
     **{k: "CH" for k in _n(["suisse", "switzerland", "سويسرا"])},
 }
 _COUNTRY_PHRASES = [(tuple(k.split()), code) for k, code in EXPLICIT_COUNTRIES.items()]
+
+# Mots désignant un quartier / une ville (classification fine sans bloquer les noms propres).
+NEIGHBORHOOD_WORDS = frozenset(_n(["quartier", "cite", "cité", "lotissement", "residence", "hay", "حي", "منطقة"]))
+CITY_WORDS = frozenset(_n(["ville", "centre ville", "gouvernorat", "city", "downtown", "مدينة", "وسط المدينة", "ولاية"]))
 
 # Mots désignant une voie : la saisie vise une rue (ou un lieu-dit) et non un établissement.
 STREET_WORDS = frozenset(_n(["rue", "avenue", "av", "boulevard", "bd", "route", "impasse", "street", "road", "نهج", "شارع", "زنقة", "طريق", "حي", "cite", "cité"]))
@@ -212,6 +249,7 @@ _NON_POI_TAGS = ("street", "route", "highway", "residential", "road", "address",
 class QueryIntent:
     category: Optional[str] = None          # clé de CATEGORIES ou None
     street: bool = False                     # la saisie contient un mot de voie (hors catégorie explicite)
+    query_type: str = "ambiguous"            # business | poi | address | street | neighborhood | city | landmark | ambiguous
     core_tokens: list = field(default_factory=list)   # mots restants (marque, nom propre, lieu éventuel)
     brands: dict = field(default_factory=dict)        # {token: clé de marque}
     subtypes: tuple = ()                              # sous-types détectés (ex. ("night_duty",))
@@ -356,9 +394,34 @@ def detect(norm: str, raw_text: str = "") -> QueryIntent:
     else:
         provider_query = " ".join((raw_text or "").split()) or norm
 
+    # Classification explicite du type de requête (sans jamais supprimer l'accès aux autres sources pour les requêtes ambiguës).
+    has_digit_tok = any(any(ch.isdigit() for ch in t) for t in tokens)
+    if category == "landmark":
+        query_type = "landmark"
+    elif category in ("company", "shop", "bank", "pharmacy", "restaurant", "cafe", "hotel", "fuel") or brands:
+        query_type = "business"
+    elif category is not None:
+        query_type = "poi"
+    elif street:
+        if any(t in NEIGHBORHOOD_WORDS for t in tokens) and not any(t in (STREET_WORDS - NEIGHBORHOOD_WORDS) for t in tokens):
+            query_type = "neighborhood"
+        elif has_digit_tok:
+            query_type = "address"
+        else:
+            query_type = "street"
+    elif any(t in CITY_WORDS for t in tokens) or (explicit_country and not core):
+        query_type = "city"
+    elif any(t in NEIGHBORHOOD_WORDS for t in tokens):
+        query_type = "neighborhood"
+    elif has_digit_tok and len(tokens) <= 3 and any(t[:1].isalpha() and any(c.isdigit() for c in t) for t in tokens):
+        query_type = "address"
+    else:
+        query_type = "ambiguous"
+
     return QueryIntent(
         category=category,
         street=street,
+        query_type=query_type,
         core_tokens=core,
         brands=brands,
         subtypes=tuple(subtypes),
@@ -454,6 +517,7 @@ _CATEGORY_FR_FALLBACK = {
     "hotel": "hotel", "fuel": "station service", "station": "station", "hospital": "hopital",
     "supermarket": "supermarche", "school": "ecole", "university": "universite",
     "mosque": "mosquee", "airport": "aeroport", "post": "poste", "police": "police",
+    "company": "entreprise", "shop": "magasin", "public_service": "municipalite", "landmark": "gare",
 }
 
 

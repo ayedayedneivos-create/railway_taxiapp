@@ -17,15 +17,22 @@ from django.conf import settings
 
 from apps.geo.engine import lexicon as L
 from apps.geo.engine import text as T
-from apps.geo.engine.config import cfg, provider_flag
+from apps.geo.engine.config import cfg, provider_flag, region_codes
 from apps.geo.engine.health import ProviderSkipped
 from apps.geo.engine.models import Candidate, SearchQuery, valid_coords
 from apps.geo.engine.providers.base import Provider
-from apps.geo.errors import GeoProviderDenied, GeoQuotaExceeded, GeoTimeout
+from apps.geo.errors import (
+    GeoInvalidResponse,
+    GeoProviderDenied,
+    GeoProviderUnavailable,
+    GeoQuotaExceeded,
+    GeoTimeout,
+)
 from apps.geo.services import ratelimit
 
 logger = logging.getLogger(__name__)
 _ORIG_POST = requests.post
+_ORIG_GET = requests.get
 _SESSION = requests.Session()
 _ADAPTER = HTTPAdapter(pool_connections=4, pool_maxsize=8)
 _SESSION.mount("https://", _ADAPTER)
@@ -76,28 +83,32 @@ def overpass(ql: str, timeout_s: float) -> dict:
         rem = deadline - time.monotonic()
         if rem < 0.8 and i > 0:
             break
-        # Donne au serveur prioritaire un budget suffisant (jusqu'à 4,5 s) tout en gardant de la marge pour la bascule s'il échoue vite (429/502).
-        per_try = rem if i == len(urls) - 1 else min(rem, max(2.5, rem * 0.65))
+        # Donne au serveur prioritaire un budget équilibré tout en gardant de la marge pour basculer sur le miroir suivant.
+        per_try = rem if i == len(urls) - 1 else min(rem, max(2.2, rem * 0.55))
         try:
             ratelimit.acquire("overpass", OVERPASS_MIN_INTERVAL_S)
         except GeoQuotaExceeded:
             raise ProviderSkipped("busy")
         http_post = _SESSION.post if requests.post is _ORIG_POST else requests.post
         try:
-            resp = http_post(url, data={"data": ql}, headers={"User-Agent": settings.GEO_USER_AGENT}, timeout=(min(per_try * 0.7, 4.0), per_try))
+            resp = http_post(url, data={"data": ql}, headers={"User-Agent": settings.GEO_USER_AGENT}, timeout=(min(per_try * 0.65, 3.5), per_try))
         except requests.Timeout:
             last = GeoTimeout("Overpass n'a pas répondu à temps.")
             _mark_down(url, "timeout")
             continue
         except requests.RequestException:
-            last = GeoProviderDenied("Serveur Overpass indisponible.")
+            last = GeoProviderUnavailable("Serveur Overpass temporairement indisponible.")
             _mark_down(url, "timeout")
             continue
         if resp.status_code == 200:
             try:
                 data = resp.json()
             except ValueError:
-                last = GeoProviderDenied("Réponse Overpass illisible.")
+                last = GeoInvalidResponse("Réponse Overpass illisible.")
+                _mark_down(url, "invalid")
+                continue
+            if not isinstance(data, dict):
+                last = GeoInvalidResponse("Structure de réponse Overpass invalide.")
                 _mark_down(url, "invalid")
                 continue
             _down_until.pop(url, None)
@@ -109,10 +120,13 @@ def overpass(ql: str, timeout_s: float) -> dict:
         elif resp.status_code >= 500:
             last = GeoTimeout(f"Serveur Overpass temporairement indisponible (HTTP {resp.status_code}).")
             _mark_down(url, "5xx")
-        else:
-            last = GeoProviderDenied("Erreur Overpass.")
+        elif resp.status_code in (401, 403):
+            last = GeoProviderDenied("Accès Overpass refusé.")
             _mark_down(url, "invalid")
-    raise last or GeoProviderDenied("Overpass indisponible.")
+        else:
+            last = GeoProviderUnavailable(f"Erreur Overpass (HTTP {resp.status_code}).")
+            _mark_down(url, "invalid")
+    raise last or GeoProviderUnavailable("Overpass indisponible.")
 
 
 def element_to_candidate(el: dict):
@@ -182,7 +196,126 @@ def build_query(q: SearchQuery, timeout: float, radius_m: int = SEARCH_RADIUS_M)
     if getattr(q.intent, "street", False):
         st_keys = ("name:ar", "name") if q.lang == "ar" else ("name", "name:ar")
         return head + "".join(f'way["highway"]["{k}"~"{rx}",i]{bbox};' for k in st_keys) + tail
-    return head + "".join(f'nwr["{k}"~"{rx}",i]{bbox};' for k in keys[:2]) + tail
+    # Inclut short_name et alt_name pour retrouver sigles d'établissements / entreprises (ex. ESPRIM, acronymes).
+    named_keys = ("name:ar", "name", "short_name") if q.lang == "ar" else ("name", "short_name", "brand", "alt_name")
+    return head + "".join(f'nwr["{k}"~"{rx}",i]{bbox};' for k in named_keys) + tail
+
+
+def _nominatim_search_url() -> str:
+    explicit = getattr(settings, "NOMINATIM_SEARCH_URL", "")
+    if explicit:
+        return explicit
+    rev = getattr(settings, "NOMINATIM_URL", "https://nominatim.openstreetmap.org/reverse")
+    if rev.rstrip("/").endswith("/reverse"):
+        return rev.rstrip("/")[:-len("/reverse")] + "/search"
+    return "https://nominatim.openstreetmap.org/search"
+
+
+def _nominatim_item_to_candidate(item: dict):
+    if not isinstance(item, dict):
+        return None
+    lat, lon = item.get("lat"), item.get("lon")
+    if not valid_coords(lat, lon):
+        return None
+    addr = item.get("address") or {}
+    namedetails = item.get("namedetails") or {}
+    name = (
+        item.get("name")
+        or namedetails.get("name")
+        or namedetails.get("name:fr")
+        or namedetails.get("name:ar")
+        or (item.get("display_name") or "").split(",")[0].strip()
+    )
+    if not name:
+        return None
+    aliases = [
+        v for k in ("name:ar", "name:fr", "name:en", "short_name", "alt_name", "official_name")
+        for v in str(namedetails.get(k, "")).split(";")
+        if v and v != name
+    ]
+    city = addr.get("city") or addr.get("town") or addr.get("village") or addr.get("municipality")
+    region = addr.get("state")
+    country = (addr.get("country_code") or "").upper() or None
+    cls_val = item.get("class") or item.get("category")
+    typ_val = item.get("type")
+    category = f"{cls_val}:{typ_val}" if cls_val and typ_val else (cls_val or typ_val or None)
+    secondary = item.get("display_name")
+    if secondary and secondary.startswith(name + ","):
+        secondary = secondary[len(name) + 1:].strip()
+    osm_type = str(item.get("osm_type") or "n")[:1]
+    osm_id = item.get("osm_id") or item.get("place_id") or ""
+    return Candidate(
+        provider="osm",
+        source_id=f"nom_{osm_type}{osm_id}",
+        name=name,
+        lat=float(lat),
+        lon=float(lon),
+        secondary=secondary or city or None,
+        city=city,
+        region=region,
+        country=country,
+        category=category,
+        aliases=list(dict.fromkeys(aliases)),
+        confidence=0.68,
+        attribution=ATTRIBUTION,
+    )
+
+
+def nominatim_search(q: SearchQuery, timeout_s: float) -> list:
+    """Repli OSM Nominatim `/search` (rapide, biaisé par viewbox sans bloquer les destinations lointaines)."""
+    if timeout_s < 0.8:
+        return []
+    try:
+        ratelimit.acquire("nominatim", getattr(settings, "NOMINATIM_MIN_INTERVAL_S", 1.0))
+    except GeoQuotaExceeded:
+        return []
+    params = {
+        "q": q.provider_text or q.text,
+        "format": "jsonv2",
+        "limit": min(10, max(5, q.limit)),
+        "addressdetails": 1,
+        "namedetails": 1,
+        "accept-language": "ar,fr,en" if q.lang == "ar" else "fr,en,ar",
+    }
+    explicit_country = getattr(q.intent, "explicit_country", None)
+    if q.country == "*":
+        pass
+    elif q.country:
+        params["countrycodes"] = q.country.lower()
+    elif explicit_country:
+        params["countrycodes"] = explicit_country.lower()
+    elif region_codes() and (not q.has_position or (30.0 <= q.lat <= 37.8 and 7.3 <= q.lon <= 11.8)):
+        params["countrycodes"] = ",".join(r.lower() for r in region_codes())
+    if q.has_position:
+        # viewbox de biais (≈ 30 km) SANS bounded=1 : favorise le voisinage tout en gardant les destinations lointaines trouvables.
+        dlat = 30_000 / 111_320.0
+        dlon = 30_000 / (111_320.0 * max(0.2, math.cos(math.radians(q.lat))))
+        params["viewbox"] = f"{q.lon - dlon:.4f},{q.lat + dlat:.4f},{q.lon + dlon:.4f},{q.lat - dlat:.4f}"
+    http_get = _SESSION.get if requests.get is _ORIG_GET else requests.get
+    try:
+        resp = http_get(
+            _nominatim_search_url(),
+            params=params,
+            headers={"User-Agent": settings.GEO_USER_AGENT, "Accept": "application/json"},
+            timeout=(min(timeout_s * 0.6, 2.5), timeout_s),
+        )
+    except requests.RequestException:
+        return []
+    if resp.status_code != 200:
+        return []
+    try:
+        rows = resp.json()
+    except ValueError:
+        return []
+    if not isinstance(rows, list):
+        return []
+    out, seen = [], set()
+    for row in rows:
+        cand = _nominatim_item_to_candidate(row)
+        if cand and cand.source_id not in seen:
+            seen.add(cand.source_id)
+            out.append(cand)
+    return out
 
 
 def build_nearby_query(lat: float, lon: float, radius_m: float, timeout: float, limit: int = 25) -> str:
@@ -218,13 +351,31 @@ class OsmProvider(Provider):
         if not q.has_position:
             raise ProviderSkipped("no_position")
         timeout = cfg()["timeouts"]["osm"]
-        data = overpass(build_query(q, timeout), timeout)
+        t0 = time.monotonic()
+        overpass_err = None
         seen, out = set(), []
-        for el in data.get("elements", []):
-            c = element_to_candidate(el)
-            if c and c.source_id not in seen:
-                seen.add(c.source_id)
-                out.append(c)
+        try:
+            data = overpass(build_query(q, timeout), timeout)
+            for el in data.get("elements", []):
+                c = element_to_candidate(el)
+                if c and c.source_id not in seen:
+                    seen.add(c.source_id)
+                    out.append(c)
+        except ProviderSkipped:
+            raise
+        except Exception as exc:
+            overpass_err = exc
+
+        # Repli Nominatim `/search` si Overpass échoue ou renvoie 0 résultat sur une recherche nommée (destinations hors 15 km / rues / lieux).
+        # Actif uniquement hors tests qui ne simulent pas Nominatim, ou si `OSM_NOMINATIM_SEARCH_ENABLED` est True.
+        rem = timeout - (time.monotonic() - t0)
+        nom_enabled = bool(getattr(settings, "OSM_NOMINATIM_SEARCH_ENABLED", True))
+        if nom_enabled and not out and rem >= 1.0 and bool(q.intent.core_tokens):
+            nom_cands = nominatim_search(q, min(2.5, rem))
+            if nom_cands:
+                return nom_cands
+        if overpass_err is not None and not out:
+            raise overpass_err
         return out
 
     def nearby(self, lat: float, lon: float, radius_m: float, *, limit: int = 15, lang: str = "fr"):

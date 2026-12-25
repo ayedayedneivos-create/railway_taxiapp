@@ -177,6 +177,7 @@ def compute_relevance(c: Candidate, q: SearchQuery, an: dict, explicit_loc: bool
     """Dimension 1 : pertinence sémantique (texte, marque, domaine métier, catégorie/voie, localité explicite, sous-type) + palier."""
     base_text = T.text_score(q.norm, c.name_norms(), q.skel)
     text = max(base_text, an["core_text"])
+    exact_name_hit = (base_text >= 0.90) or (an["core_text"] >= 0.92 and not an["brand_missing"])
 
     locality = an["loc_score"]
     if explicit_loc and explicit_loc_toks and locality < 1.0:
@@ -184,8 +185,19 @@ def compute_relevance(c: Candidate, q: SearchQuery, an: dict, explicit_loc: bool
             locality = 1.0
     loc_mismatch = explicit_loc and locality < 0.9
 
-    # `rank_prior` d'une source ne peut jamais compenser une marque absente, un conflit de domaine ni une localité manquante.
-    if c.rank_prior is not None and not an["brand_missing"] and not an["domain_conflict"] and not loc_mismatch:
+    # `rank_prior` d'une source ne peut JAMAIS ressusciter un résultat sans lien textuel/catégoriel, ni compenser
+    # une marque absente, un conflit de domaine ou une localité manquante.
+    has_genuine_basis = (
+        text >= r["min_text_score"]
+        or (bool(q.intent.category) and not an["has_core"] and an["fit"] >= 0)
+    )
+    if (
+        c.rank_prior is not None
+        and has_genuine_basis
+        and not an["brand_missing"]
+        and not an["domain_conflict"]
+        and not loc_mismatch
+    ):
         text = max(text, 0.7 * c.rank_prior)
 
     if an["domain_conflict"]:
@@ -212,6 +224,15 @@ def compute_relevance(c: Candidate, q: SearchQuery, an: dict, explicit_loc: bool
     elif q.intent.brands and an["kind"] in ("street", "area"):
         text *= r["nature_mismatch_factor"]
 
+    if (
+        exact_name_hit
+        and not an["domain_conflict"]
+        and not an["brand_missing"]
+        and not an["conflicting_brand"]
+        and not (cat and an["kind"] in ("street", "area"))
+    ):
+        rel_bonus += r.get("exact_match_bonus", 0.14)
+
     if getattr(q.intent, "subtypes", ()) and an["subtype_match"] and not an["domain_conflict"]:
         rel_bonus += r.get("subtype_bonus", 0.10)
     if getattr(q.intent, "open_now", False) and "open_now" in c.extra:
@@ -233,10 +254,12 @@ def compute_relevance(c: Candidate, q: SearchQuery, an: dict, explicit_loc: bool
 
     has_intent_fit = bool(cat or q.intent.street or q.intent.brands)
     cat_norm = max(0.0, (an["fit"] + 1.0) / 2.0) if has_intent_fit else 0.5
-    relevance = min(1.25, 0.70 * text + 0.16 * cat_norm + (0.14 * locality if explicit_loc else 0.0) + rel_bonus)
+    relevance = min(1.35, 0.70 * text + 0.16 * cat_norm + (0.14 * locality if explicit_loc else 0.0) + rel_bonus)
+    match_quality = "exact" if exact_name_hit else ("category" if (cat and not an["has_core"] and an["fit"] >= 0) else ("strong" if text >= 0.75 else "fuzzy"))
     return {
         "text": text, "locality": locality, "loc_mismatch": loc_mismatch,
         "tier": tier, "relevance": relevance, "rel_bonus": rel_bonus,
+        "exact_match": exact_name_hit, "match_quality": match_quality,
     }
 
 
@@ -282,6 +305,10 @@ def score_candidate(c: Candidate, q: SearchQuery, explicit_loc: bool = False, ex
     }
     c.extra["score_parts"] = {k: round(v, 4) for k, v in parts.items()}
     c.extra["distance_m_used"] = None if dist_m is None else round(dist_m)
+    c.extra["match_quality"] = rel["match_quality"]
+    c.extra["proximity_band"] = (
+        "unknown" if dist_m is None else ("nearby" if dist_m <= 15_000 else ("regional" if dist_m <= 50_000 else "distant"))
+    )
     return c.score
 
 
@@ -306,6 +333,18 @@ def rank_with_trace(cands, q: SearchQuery, limit=None) -> tuple:
         else:
             dropped.append({"name": c.name, "provider": c.provider, "text": t_score, "tier": int(c.extra["score_parts"]["tier"])})
 
+    # Priorité stricte à une correspondance de nom exacte : si au moins un candidat en palier 0 est une correspondance exacte,
+    # un simple rapprochement flou (faute de frappe / quasi-homonyme ex. « Esprit » pour « Esprim ») ne peut jamais le dépasser par simple proximité.
+    has_exact_tier0 = any(
+        int(c.extra["score_parts"].get("tier", 0)) == 0 and c.extra.get("match_quality") == "exact"
+        for c in kept
+    )
+    if has_exact_tier0 and q.intent.core_tokens:
+        for c in kept:
+            if int(c.extra["score_parts"].get("tier", 0)) == 0 and c.extra.get("match_quality") == "fuzzy":
+                c.extra["score_parts"]["tier"] = 1.0
+                c.score = round(c.score * _TIER_MULT[1], 6)
+
     def _sort_key(c: Candidate):
         d = c.distance_from(q.lat, q.lon)
         return (
@@ -329,6 +368,8 @@ def rank_with_trace(cands, q: SearchQuery, limit=None) -> tuple:
             {
                 "name": c.name, "provider": c.provider, "score": round(c.score, 4),
                 "dist_m": c.extra.get("distance_m_used"),
+                "proximity_band": c.extra.get("proximity_band"),
+                "match_quality": c.extra.get("match_quality"),
                 "tier": int(c.extra.get("score_parts", {}).get("tier", 0)),
                 "relevance": c.extra.get("score_parts", {}).get("relevance"),
                 "geo": c.extra.get("score_parts", {}).get("geo"),

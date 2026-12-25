@@ -87,7 +87,8 @@ def _ratio(a: str, b: str) -> float:
 
 def text_score(query_norm: str, name_norms, query_skel: str = "") -> float:
     """Pertinence textuelle (0..1) d'un résultat pour la saisie de l'utilisateur ; meilleur score parmi les noms/alias.
-    Exact 1,0 · préfixe 0,92 · tous les mots en préfixe 0,85 · sous-chaîne 0,75 · faute de frappe ≤ 0,8 · translittération 0,7."""
+    Exact 1,0 · préfixe complet 0,95 · tous les mots exacts 0,93 · tous les mots en préfixe 0,85 · sous-chaîne 0,75 ·
+    faute de frappe réelle ≤ 0,78 · translittération 0,70 · bruit sans lien rejeté (< 0,32)."""
     if not query_norm:
         return 0.0
     qt = tokens(query_norm)
@@ -99,18 +100,34 @@ def text_score(query_norm: str, name_norms, query_skel: str = "") -> float:
             return 1.0
         s = 0.0
         nt = tokens(name)
-        if name.startswith(query_norm):
-            s = 0.92
-        elif qt and all(any(t.startswith(q) for t in nt) for q in qt):
+        nt_set = set(nt)
+        if name.startswith(query_norm) and (len(name) == len(query_norm) or name[len(query_norm)] == " " or len(query_norm) >= 4):
+            s = 0.95
+        elif qt and all(q in nt_set for q in qt):
+            # Tous les mots saisis existent tels quels dans le nom (ex. « Linpack » dans « PGH • LinPack », « Esprim » dans « ... - ESPRIM »).
+            s = 0.93
+        elif qt and all(any((t == q if len(q) < 3 else t.startswith(q)) for t in nt) for q in qt):
             s = 0.85
-        elif query_norm in name:
+        elif len(query_norm) >= 4 and query_norm in name:
             s = 0.75
         else:
             fuzzy = max(_ratio(query_norm, name), 0.9 * _ratio(query_norm, name[: len(query_norm) + 2]))
-            s = fuzzy * 0.8 if fuzzy >= 0.75 else fuzzy * 0.5
-            if qt and nt:   # fautes de frappe mot à mot
-                cover = sum(1 for q in qt if max((_ratio(q, t) for t in nt), default=0.0) >= 0.8) / len(qt)
-                s = max(s, cover * 0.8)
+            if fuzzy >= 0.76:
+                s = fuzzy * 0.78
+            if qt and nt:   # fautes de frappe mot à mot (exige une vraie proximité par mot, élimine « Espace » pour « Esprim »)
+                matched_toks = 0.0
+                for q in qt:
+                    if q in nt_set:
+                        matched_toks += 1.0
+                    elif len(q) >= 3 and any(t.startswith(q) for t in nt):
+                        matched_toks += 0.92
+                    elif len(q) >= 4:
+                        best_r = max((_ratio(q, t) for t in nt if abs(len(t) - len(q)) <= max(2, len(q) // 2)), default=0.0)
+                        if best_r >= 0.80:
+                            matched_toks += best_r
+                cover = matched_toks / len(qt)
+                if cover >= 0.75:
+                    s = max(s, min(0.78, cover * 0.80))
             if query_skel and query_skel == skeleton(name):
                 s = max(s, 0.7)
         best = max(best, s)
